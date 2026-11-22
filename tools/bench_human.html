@@ -40,7 +40,7 @@ try {
   const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
   const mean = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
   const gaits = [];
-  for (const v of (q.get('speeds') || '1.0,1.15,1.5,2.0,2.4').split(',').map(Number)) {
+  for (const v of (q.get('speeds') || '1.0,1.2,1.4,2.2,2.4').split(',').map(Number)) {
     tp(); h.speeds.custom = v; const j0 = stepJ.length;
     run({ move: [0, 0], gait: 'walk' }, 1);
     const sp = [], flight = [], slide = [];

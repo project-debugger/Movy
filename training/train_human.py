@@ -30,7 +30,10 @@ from train_mann import MANN, gaussian, qat, quantize, rot_inv, to_root, val_loss
 FPS = 60
 OFFS = list(range(-60, 61, 10))           # 13 path samples, +-1 s
 FUT = [o for o in OFFS if o > 0]
-LABELS = ["run"]                          # gait label: 0 walk / stand, 1 run (the recordings overlap in speed)
+# labels per path sample: "run" (0 walk / stand, 1 run: the recordings overlap in speed) and one "style:<name>" per
+# style after the first (1 while that style was recorded), so the network never averages two manners of moving
+# (a neutral jog's bent arms with a rushed run's stride looked stiff). Set in main() from --styles.
+LABELS = ["run"]
 TS = 6 + len(LABELS)                      # per path sample: position 2, facing 2, velocity 2, labels
 FEET = ["LeftAnkle", "LeftToe", "RightAnkle", "RightToe"]   # contacts: heel and ball of each foot
 
@@ -80,7 +83,8 @@ def build(clips, ix, swap, mirror: bool, sgn: float):
             if m:
                 P = P[:, swap] * np.array([-1.0, 1.0, 1.0])
             root, yaw, contacts = clip_features(P, ix, sgn)
-            labels = run_label(cname, contacts)[:, None]
+            style = cname.split("_")[0]
+            labels = np.concatenate([run_label(cname, contacts)[:, None]] + [np.full((len(contacts), 1), 1.0 if style == l[6:] else 0.0) for l in LABELS[1:]], 1)
             F = len(P)
             if F < 130:
                 continue
@@ -162,9 +166,13 @@ def main() -> int:
     ap.add_argument("--noise", type=float, default=0.0)
     ap.add_argument("--lr", type=float, default=1.5e-3)
     ap.add_argument("--quant", choices=["none", "int8"], default="int8")
+    ap.add_argument("--style-labels", type=int, default=1, help="1: a style:<name> label per style after the first (the runtime picks the manner of moving)")
     ap.add_argument("--qat-epochs", type=int, default=2)
     a = ap.parse_args()
     torch.set_num_threads(a.threads); torch.manual_seed(0); np.random.seed(0)
+    global LABELS, TS
+    styles = a.styles.split(",")
+    LABELS = ["run"] + ([f"style:{st}" for st in styles[1:]] if a.style_labels else []); TS = 6 + len(LABELS)
     t0 = time.time()
     clips = load_styles(a.data, a.styles.split(","))
     names = clips[0][1].names; ix = {n: i for i, n in enumerate(names)}; P = len(names)

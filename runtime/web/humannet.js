@@ -26,8 +26,13 @@ export class NeuralHuman {
     const sp = m.speeds || {};
     // m/s. Below ~0.95 m/s the network stops stepping and glides in its standing pose, so walks never ask for less
     // (crouch is the slowest walk); runs: 1.9-2.2 m/s
-    this.speeds = { crouch: 1.0, walk: 1.15, run: Math.max(2.0, (sp.FR || 1.8) * 1.2), sprint: 2.4, ...opts.speeds };
-    this.nL = m.labels.length; this.TS = 6 + this.nL; // path sample: pos 2, facing 2, velocity 2, labels (run)
+    this.speeds = { crouch: 1.0, walk: 1.2, run: 2.2, sprint: 2.4, ...opts.speeds };
+    this.nL = m.labels.length; this.TS = 6 + this.nL; // path sample: pos 2, facing 2, velocity 2, labels
+    // labels each gait asks for: "run" (walk 0 / run 1) and, for networks trained with them, "style:<name>" (the manner of
+    // moving: walking is the neutral recording, running the rushed one, so the network never averages a relaxed jog's
+    // bent arms with a run's stride); this.gaitLabels[gait][label] = target, unlisted labels 0
+    this.labels = m.labels;
+    this.gaitLabels = { walk: { run: 0 }, crouch: { run: 0 }, run: { run: 1, 'style:Rushed': 1 }, sprint: { run: 1, 'style:Rushed': 1 }, ...opts.gaitLabels };
     this.scale = opts.scale || 1; this.size = 1.0 * this.scale; // hip height: frames the camera like the animals
     this.root = new THREE.Group(); scene.add(this.root);
     this.style = opts.style || {};
@@ -41,8 +46,8 @@ export class NeuralHuman {
     const poseOff = m.offsets.length * (6 + m.labels.length);
     this.pose = new Float32Array(P * 3); this.vel = new Float32Array(P * 3);
     for (let i = 0; i < P * 3; i++) this.pose[i] = m.start_pose ? m.start_pose[i] : this.net.xm[poseOff + i];
-    this.hist = []; for (let k = 0; k < 61; k++) this.hist.push({ x, z, yaw, vx: 0, vz: 0, run: 0 });
-    this.runS = 0;
+    this.hist = []; for (let k = 0; k < 61; k++) this.hist.push({ x, z, yaw, vx: 0, vz: 0, lab: new Array(this.nL).fill(0) });
+    this.labS = new Array(this.nL).fill(0);
     this.future = m.future.map(() => ({ x, z, dx: Math.sin(yaw), dz: Math.cos(yaw), vx: 0, vz: 0 }));
     this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0; this.stillW = 1;
     this.locks = [0, 1].map(() => ({ on: false, a: [0, 0], t: [0, 0], off: [0, 0], gx: 0, gz: 0, re: null }));
@@ -84,10 +89,11 @@ export class NeuralHuman {
     const net = this.net, m = net.meta, P = this.P, offs = m.offsets, fut = m.future, R = HUMAN_RESPONSE;
     this.clock += dt;
     const des = this.desired(); this.faceYaw = des.yaw;
-    // gait label: run (1) or walk (0), eased in so the network can blend the change over a stride
-    const runT = !des.moving ? 0 : this.cmd?.run ?? (this.cmd?.gait === 'run' || this.cmd?.gait === 'sprint' ? 1 : 0);
-    this.runS += (runT - this.runS) * (1 - Math.exp(-dt / 0.2));
-    const runAt = (tAhead) => (tAhead <= 0 ? this.runS : lerp(this.runS, runT, Math.min(1, tAhead / 0.5)));
+    // labels (run, style), eased in so the network can blend a change over a stride; standing keeps the walk's style
+    const gl = this.gaitLabels[this.cmd?.gait] || this.gaitLabels.walk, ease = 1 - Math.exp(-dt / 0.2);
+    const labT = this.labels.map((n) => (n === 'run' && !des.moving ? 0 : this.cmd?.labels?.[n] ?? (n === 'run' && this.cmd?.run !== undefined ? this.cmd.run : gl[n] ?? 0)));
+    for (let l = 0; l < this.nL; l++) this.labS[l] += (labT[l] - this.labS[l]) * ease;
+    const labAt = (tAhead, l) => (tAhead <= 0 ? this.labS[l] : lerp(this.labS[l], labT[l], Math.min(1, tAhead / 0.5)));
     // player's path: critically damped spring on velocity toward the command; facing turns toward the wanted yaw
     const want = [];
     { let px = this.pos[0], pz = this.pos[1], vx = this.rootVel[0], vz = this.rootVel[1], ax = 0, az = 0, y = this.yaw;
@@ -109,13 +115,13 @@ export class NeuralHuman {
     const c = Math.cos(this.yaw), s = Math.sin(this.yaw), X = this.X, G = this.G;
     let q = 0;
     for (const o of offs) {
-      let sx, sz, fx, fz, vx, vz, run;
-      if (o < 0) { const h = this.hist[this.hist.length - 1 + o]; sx = h.x; sz = h.z; fx = Math.sin(h.yaw); fz = Math.cos(h.yaw); vx = h.vx; vz = h.vz; run = h.run; }
-      else if (o === 0) { sx = this.pos[0]; sz = this.pos[1]; fx = s; fz = c; vx = this.rootVel[0]; vz = this.rootVel[1]; run = runAt(0); }
-      else { const f = futW[fut.indexOf(o)]; sx = f.x; sz = f.z; fx = f.dx; fz = f.dz; vx = f.vx; vz = f.vz; run = runAt(o / 60); }
+      let sx, sz, fx, fz, vx, vz, lab = null;
+      if (o < 0) { const h = this.hist[this.hist.length - 1 + o]; sx = h.x; sz = h.z; fx = Math.sin(h.yaw); fz = Math.cos(h.yaw); vx = h.vx; vz = h.vz; lab = h.lab; }
+      else if (o === 0) { sx = this.pos[0]; sz = this.pos[1]; fx = s; fz = c; vx = this.rootVel[0]; vz = this.rootVel[1]; }
+      else { const f = futW[fut.indexOf(o)]; sx = f.x; sz = f.z; fx = f.dx; fz = f.dz; vx = f.vx; vz = f.vz; }
       const px = sx - this.pos[0], pz = sz - this.pos[1];
       X[q++] = c * px - s * pz; X[q++] = s * px + c * pz; X[q++] = c * fx - s * fz; X[q++] = s * fx + c * fz; X[q++] = c * vx - s * vz; X[q++] = s * vx + c * vz;
-      if (this.nL) X[q++] = run;
+      for (let l = 0; l < this.nL; l++) X[q++] = lab ? lab[l] : labAt(o / 60, l);
     }
     X.set(this.pose, q); q += P * 3; X.set(this.vel, q);
     let g = 0;
@@ -165,7 +171,8 @@ export class NeuralHuman {
       const wx = oldPos[0] + oc * x0 + os * z0 + (c1 * nV[j * 3] + s1 * nV[j * 3 + 2]) * dt, wy = this.pose[j * 3 + 1] + nV[j * 3 + 1] * dt;
       const wz = oldPos[1] - os * x0 + oc * z0 + (-s1 * nV[j * 3] + c1 * nV[j * 3 + 2]) * dt;
       const dx = wx - this.pos[0], dz = wz - this.pos[1];
-      nP[j * 3] = lerp(c1 * dx - s1 * dz, nP[j * 3], 0.5); nP[j * 3 + 1] = lerp(wy, nP[j * 3 + 1], 0.5); nP[j * 3 + 2] = lerp(s1 * dx + c1 * dz, nP[j * 3 + 2], 0.5);
+      const bw = globalThis.MOVY_HUMAN_BLEND ?? 0.5;
+      nP[j * 3] = lerp(c1 * dx - s1 * dz, nP[j * 3], bw); nP[j * 3 + 1] = lerp(wy, nP[j * 3 + 1], bw); nP[j * 3 + 2] = lerp(s1 * dx + c1 * dz, nP[j * 3 + 2], bw);
     }
     // keep the actor's bone lengths
     for (let j = 1; j < P; j++) {
@@ -175,7 +182,7 @@ export class NeuralHuman {
       nP[j * 3] = nP[p * 3] + dx / d * L; nP[j * 3 + 1] = nP[p * 3 + 1] + dy / d * L; nP[j * 3 + 2] = nP[p * 3 + 2] + dz / d * L;
     }
     this.pose = nP; this.vel = nV;
-    this.hist.push({ x: this.pos[0], z: this.pos[1], yaw: this.yaw, vx: wvx, vz: wvz, run: this.runS }); if (this.hist.length > 61) this.hist.shift();
+    this.hist.push({ x: this.pos[0], z: this.pos[1], yaw: this.yaw, vx: wvx, vz: wvz, lab: this.labS.slice() }); if (this.hist.length > 61) this.hist.shift();
     this.speed = Math.hypot(wvx, wvz) * this.scale;
     const w = this.toWorldPose(); this.alive(w, dt, des);
     this.world = this.plantFeet(w, dt);
@@ -263,9 +270,12 @@ export class NeuralHuman {
       L.gx = gx; L.gz = gz;
       // hip-knee-ankle: ankle to its goal (soft reach), the foot keeps its shape, the knee bends in the network's plane
       const Hx = w[h * 3], Hy = w[h * 3 + 1], Hz = w[h * 3 + 2], Kx = w[k * 3], Ky = w[k * 3 + 1], Kz = w[k * 3 + 2];
-      const l1 = this.rest[k] * S, l2 = this.rest[a] * S, reach = l1 + l2, soft = 0.05 * reach, hard = reach - soft; // thigh, shin
+      const l1 = this.rest[k] * S, l2 = this.rest[a] * S, reach = l1 + l2; // thigh, shin
+      // soft reach only beyond what the network's own leg does (at least 97%, at most 99.5% of full extension): legs
+      // straighten at heel strike as recorded (a fixed 5% soft zone kept every knee bent 17-25 degrees: a crouched,
+      // floaty glide), while a planted foot pulled out of reach is still eased in instead of snapping the knee straight
+      const netDist = Math.hypot(Ax - Hx, Ay - Hy, Az - Hz), hard = Math.min(reach * 0.995, Math.max(netDist, reach * 0.97)), soft = reach - hard;
       let nx = gx - Hx, ny = Ay + lift - Hy, nz = gz - Hz; const dist = Math.hypot(nx, ny, nz) || 1e-6;
-      // soft reach: a target near full extension is eased in, so the knee never snaps straight
       const dd = dist > hard ? hard + soft * (1 - Math.exp(-(dist - hard) / soft)) : dist; nx /= dist; ny /= dist; nz /= dist;
       const Ex = Hx + nx * dd, Ey = Hy + ny * dd, Ez = Hz + nz * dd, sx = Ex - Ax, sy = Ey - Ay, sz = Ez - Az;
       for (const j of [a, t, e]) { w[j * 3] += sx; w[j * 3 + 1] += sy; w[j * 3 + 2] += sz; }

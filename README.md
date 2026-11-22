@@ -38,10 +38,10 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 | Path | What it is |
 |---|---|
 | `models/Movy-Animals.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
-| `models/Movy-Humans.gguf` | The human model: 0.31 M weights, same format, 0.34 MB |
+| `models/Movy-Humans.gguf` | The human model: 0.42 M weights, same format, 0.45 MB |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run, facing separate from travel for strafing, smooth stops, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and a clothed body built from shapes (skinned torso, lathe-turned limbs) |
-| `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, a muscle and breathing shader |
+| `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, muscles that tense in their bellies (not whole limbs) with load, joint bend and effort, breathing, a belly that sways under its own weight |
 | `runtime/web/rabbitgait.js` | The rabbit's own gait (hop-walk and half-bound) for legs and back, steered by the network |
 | `runtime/web/animals.js` | Per-species proportions, speeds and styles (also draws a simple primitive body when no model is loaded) |
 | `runtime/web/gguf.js` | GGUF reader (float16 and int8 tensors, about 50 lines) |
@@ -199,16 +199,16 @@ not just the loss: `node tools/capture.mjs` renders frames from the demo.
 
 | | |
 |---|---|
-| **Model** | `Movy-Humans` v1, architecture `mann-biped` |
-| **Size** | 0.31 M parameters, int8 expert weights + float16, 0.34 MB (`models/Movy-Humans.gguf`) |
-| **Training data** | 100STYLE motion capture (Mason, Starke, Komura 2022), styles *Neutral* ("normal walking") and *Rushed* ("rushing about swinging arms for extra momentum", how people walk and run faster): forward, backward and sideways walking and running, standing and free transitions, 60 fps, mirrored left/right, about 17 min before mirroring. A walk/run label comes from the recording (transitions: from the heels' duty factor) |
-| **Training** | 4 experts of 128 units, 60 epochs over 106,824 samples plus 2 int8 quantisation-aware epochs, about 3 min on 3 CPU threads. Every 9th recording held out |
-| **Loss** | Validation 0.063 (normalised MSE) |
-| **Behaviour** | Walks at 1.2–1.8 m/s with no flight phase; runs at 2.0–2.2 m/s with both feet off the ground 22–24% of the time (the recording: 26%). Turns 90° in 0.76 s and stops in 0.6–0.8 s. Strafing at a walk: facing held within 1°, travel direction within 3° (backwards) to 16° (sideways)
+| **Model** | `Movy-Humans` v2, architecture `mann-biped` |
+| **Size** | 0.42 M parameters, int8 expert weights + float16, 0.45 MB (`models/Movy-Humans.gguf`) |
+| **Training data** | 100STYLE motion capture (Mason, Starke, Komura 2022), styles *Neutral* ("normal walking") and *Rushed* ("rushing about swinging arms for extra momentum", how people walk and run faster): forward, backward and sideways walking and running, standing and free transitions, 60 fps, mirrored left/right, about 17 min before mirroring. A walk/run label comes from the recording (transitions: from the heels' duty factor), and a style label tells the network which manner it is moving in, so it never averages a relaxed jog's bent arms with a run's stride (which looked stiff): walking is the neutral recording, running the rushed one |
+| **Training** | 4 experts of 160 units, 70 epochs over 106,824 samples with input noise 0.05 (it holds its motion in its own loop), plus 2 int8 quantisation-aware epochs, about 6 min on 2 CPU threads. Every 9th recording held out |
+| **Loss** | Validation 0.055 (normalised MSE) |
+| **Behaviour** | Walks at 1.0-1.4 m/s (as asked) with no flight phase, knees straightening at heel strike as recorded; runs at 2.0-2.1 m/s with both feet off the ground 22-24% of the time (the recording: 26%), hips bobbing 8 cm (recording: 8 cm), knees working through 18-77 degrees (recording: 21-85). Turns 90 degrees in 0.6-0.7 s, turns round from a run in under 1 s, stops in about 0.8 s. Strafing: facing held within 1-7 degrees, travel direction within 5-10 degrees |
 | **Smoothness** | Joint jerk of the network's own 60 Hz steps 240–480 m/s³ in steady walking and running, within the range of the recordings themselves (80–650 m/s³ from slow walk to rushed run) |
-| **Speed** | Network plus controller plus body: 0.11–0.14 ms per frame |
+| **Speed** | Network plus controller plus body: 0.15 ms per frame |
 | **Intended use** | Real-time human locomotion in games, prototypes and research; commercial use allowed with attribution |
-| **Limitations** | Flat ground; walking and running only (no jumps, crouching, or actions); top speed about 2.2 m/s (a jog: 100STYLE was captured in a small room); asked to walk slower than ~0.95 m/s the network stops stepping and glides, so the controller never asks for less. The body is built from shapes (a skinned torso, lathe-turned limbs, clothes): a real skinned human model would look better and can be added the way the animals use theirs |
+| **Limitations** | Flat ground; walking and running only (no jumps, crouching, or actions); top speed about 2.2 m/s (a jog: 100STYLE was captured in a small room); asked to walk slower than ~0.9 m/s the network stops stepping and glides, so the controller never asks for less. Arm swing is still smaller than recorded (running: 24 cm against 63 cm), the usual damping of a network trained on average error; more running data would close it. The body is built from shapes (a skinned torso, lathe-turned limbs, clothes): a real skinned human model would look better and can be added the way the animals use theirs |
 | **Licence** | Weights: CC BY 4.0 ([MODEL_LICENSE](MODEL_LICENSE)). Code: Apache-2.0 ([LICENSE](LICENSE)) |
 
 ## Train your own
