@@ -9,19 +9,32 @@
     --ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color-scheme: dark; }
   html, body { height: 100%; margin: 0; overflow: hidden; background: var(--sky); font: 14px/1.45 var(--ui); color: var(--ink); touch-action: none; user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #hud { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #hud { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .chip { background: var(--glass); border-radius: 10px; padding: 6px 10px; font: 600 12px/1.3 var(--mono); }
   .chip.title { font: 700 14px/1.2 var(--ui); }
   select { background: var(--glass); color: var(--ink); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 6px 8px; font: 600 13px var(--ui); }
   #keys { position: fixed; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: 12px; right: 12px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
   #keys span { background: var(--glass); border-radius: 8px; padding: 4px 8px; font-size: 12px; }
   #keys b { font-family: var(--mono); margin-right: 4px; color: var(--accent); }
-  #joy { position: fixed; left: 22px; bottom: calc(60px + env(safe-area-inset-bottom, 0px)); width: 130px; height: 130px; border-radius: 50%;
+  #joy { position: fixed; left: calc(22px + env(safe-area-inset-left, 0px)); bottom: calc(44px + env(safe-area-inset-bottom, 0px)); width: 130px; height: 130px; border-radius: 50%;
     background: rgba(16, 22, 30, .35); border: 2px solid rgba(255,255,255,.18); display: none; touch-action: none; }
   #knob { position: absolute; left: 39px; top: 39px; width: 52px; height: 52px; border-radius: 50%; background: var(--glass); pointer-events: none; }
   body.touch #joy { display: block; }
   body.touch #keys { display: none; }
   body.human #keys .a, body:not(.human) #keys .h { display: none; }
+  /* touch screens: action buttons beside the thumb that is not on the joystick */
+  #tbtns { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+    display: none; flex-direction: column-reverse; align-items: flex-end; gap: 10px; }
+  body.touch #tbtns { display: flex; }
+  #tbtns button { min-width: 64px; height: 48px; padding: 0 14px; border-radius: 24px; border: 1px solid rgba(255,255,255,.18); background: var(--glass);
+    color: var(--ink); font: 600 14px var(--ui); touch-action: none; -webkit-tap-highlight-color: transparent; }
+  #tbtns button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a0e08; }
+  #tbtns button:active { transform: scale(0.96); }
+  #tbtns button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #credit { position: fixed; left: max(12px, env(safe-area-inset-left, 0px)); bottom: calc(4px + env(safe-area-inset-bottom, 0px)); font: 11px/1.3 var(--ui);
+    color: #3d4650; max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #credit a { color: inherit; }
+  body:not(.touch) #credit { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
   #err { color: #ffb4a1; }
   #err:empty { display: none; }
 </style>
@@ -29,12 +42,14 @@
 <body>
 <div id="hud">
   <span class="chip title">Movy</span>
-  <select id="species" aria-label="Animal"></select>
+  <select id="species" aria-label="Character"></select>
   <span class="chip" id="speed">0.0 m/s</span>
   <span class="chip" id="cost">net+rig - ms</span>
   <span class="chip" id="err"></span>
 </div>
 <div id="joy" aria-label="Move"><div id="knob"></div></div>
+<div id="tbtns" aria-label="Actions"></div>
+<div id="credit"></div>
 <div id="keys"><span><b>WASD</b>move</span><span class="a"><b>Shift</b>gallop</span><span class="h"><b>Shift</b>run</span><span class="a"><b>Z</b>walk</span>
   <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>C</b>strafe (face the camera)</span>
   <span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
@@ -90,18 +105,33 @@ const joyMove = (e) => {
 joyEl.addEventListener('pointerdown', (e) => { joyEl.setPointerCapture(e.pointerId); joyMove(e); });
 joyEl.addEventListener('pointermove', (e) => { if (joyEl.hasPointerCapture(e.pointerId)) joyMove(e); });
 joyEl.addEventListener('pointerup', () => { joy[0] = joy[1] = 0; knob.style.transform = ''; });
+joyEl.addEventListener('pointercancel', () => { joy[0] = joy[1] = 0; knob.style.transform = ''; });
+// touch action buttons: toggles (gallop / run, strafe) and one-shot actions (leap, lie down, rear up)
+const touchState = { fast: false, strafe: false };
+function setTouchButtons(human) {
+  const box = $('#tbtns'); box.replaceChildren(); touchState.fast = touchState.strafe = false;
+  const defs = human ? [['Run', 'fast'], ['Strafe', 'strafe']] : [['Gallop', 'fast'], ['Leap', 'jump'], ['Lie down', 'sit'], ['Rear up', 'block']];
+  for (const [label, what] of defs) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.id = `t-${what}`;
+    const toggle = what in touchState; if (toggle) b.setAttribute('aria-pressed', 'false');
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation();
+      if (toggle) { touchState[what] = !touchState[what]; b.setAttribute('aria-pressed', String(touchState[what])); } else pending = what; });
+    box.append(b);
+  }
+}
 
 // what NeuralAnimal.update() takes: a world-space move direction, a gait and an optional one-shot action
 function command() {
   let ix = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), iy = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
   let gait = keys.has('KeyZ') ? 'walk' : animal?.isHuman ? 'walk' : 'run';
   const jm = Math.hypot(joy[0], joy[1]);
-  if (jm > 0.15) { ix = joy[0]; iy = joy[1]; gait = jm > 0.7 ? 'run' : 'walk'; }
+  if (jm > 0.15) { ix = joy[0]; iy = joy[1]; gait = animal?.isHuman || jm <= 0.7 ? 'walk' : 'run'; }
+  if (touchState.fast) gait = animal?.isHuman ? 'run' : 'sprint';
   const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
   if (keys.has('ShiftLeft') || keys.has('ShiftRight')) gait = animal?.isHuman ? 'run' : 'sprint';
   const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw); // camera-relative: forward (fx, fz), right (-fz, fx)
   const action = pending; pending = null;
-  const face = keys.has('KeyC') ? [fx, fz] : null; // strafe: keep facing where the camera looks
+  const face = keys.has('KeyC') || (animal?.isHuman && touchState.strafe) ? [fx, fz] : null; // strafe: keep facing where the camera looks
   return { move: [-fz * ix + fx * iy, fx * ix + fz * iy], gait, action, face };
 }
 
@@ -129,6 +159,15 @@ async function setAnimal(key) {
   animal?.dispose();
   animal = next; animal.teleport(xz[0], xz[1], yaw);
   document.body.classList.toggle('human', key === 'human');
+  setTouchButtons(key === 'human');
+  const cr = $('#credit'); cr.replaceChildren();
+  const link = (text, href) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text; return a; };
+  if (key === 'human') cr.append('Motion: ', link('100STYLE', 'https://zenodo.org/records/8127870'), ' (Mason, Starke, Komura), CC BY 4.0');
+  else {
+    const c = ANIMAL_MODELS[key]?.credit;
+    if (c) cr.append('Model: ', link(`"${c.title}"`, c.url), ` by ${c.author}, ${c.license}. `);
+    cr.append('Motion: ', link('MANN dog data', 'https://github.com/sebastianstarke/AI4Animation'), ', CC BY-NC 4.0');
+  }
 }
 sel.addEventListener('change', () => setAnimal(sel.value).then(() => sel.blur()));
 await setAnimal(sel.value);

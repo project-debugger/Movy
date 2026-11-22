@@ -24,7 +24,7 @@ python3 -m http.server 8000
 
 Pick a character in the menu: **Human**, or one of 10 animals (dog, wolf, fox, cat, horse, bear, elephant, tiger,
 jaguar, rabbit). Add `?animal=horse` or `?animal=human` to the address to start with one. On a phone, a joystick
-appears instead of the keys.
+and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Run, Strafe).
 
 - **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
 - **Human**: `WASD` walk, `Shift` run, hold `C` to strafe (keep facing where the camera looks, so
