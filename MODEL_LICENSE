@@ -1,0 +1,25 @@
+Movy model weights (models/aianimal.gguf)
+
+The model weights in models/ are licensed under the Creative Commons Attribution-NonCommercial 4.0
+International licence (CC BY-NC 4.0):
+
+    https://creativecommons.org/licenses/by-nc/4.0/
+    Full legal text: https://creativecommons.org/licenses/by-nc/4.0/legalcode
+
+Why: the weights were trained on the dog motion capture released with
+
+    He Zhang, Sebastian Starke, Taku Komura, Jun Saito. "Mode-Adaptive Neural Networks for Quadruped
+    Motion Control." ACM Transactions on Graphics 37(4) (SIGGRAPH 2018).
+    Data: https://github.com/sebastianstarke/AI4Animation
+
+which its authors distribute under CC BY-NC 4.0. The weights carry the same terms:
+
+  - Attribution: credit the dataset authors above (and this project) when you use or share the weights.
+  - NonCommercial: you may not use the weights, or anything derived from them, primarily for commercial
+    advantage or monetary compensation.
+
+The source code in this repository (runtime/, training/, index.html) is licensed separately under the
+Apache License 2.0 (see LICENSE). The code is free to use commercially; to ship a commercial product,
+retrain it with training/train_mann.py on motion data whose licence allows commercial use.
+
+The animal models in assets/models/ have their own licences, listed in NOTICE.

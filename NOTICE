@@ -1,0 +1,44 @@
+Movy
+Code: Apache License 2.0 (LICENSE). Model weights: CC BY-NC 4.0 (MODEL_LICENSE).
+
+---------------------------------------------------------------------------------------------------
+Training data (the model weights are derived from it)
+
+  Dog motion capture from "Mode-Adaptive Neural Networks for Quadruped Motion Control"
+  He Zhang, Sebastian Starke, Taku Komura, Jun Saito. SIGGRAPH 2018.
+  https://github.com/sebastianstarke/AI4Animation
+  Licence: CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/)
+  Not redistributed here. training/dogdata.py names the download.
+
+The network design follows the same paper (gating network blending expert MLPs). The implementation
+in this repository (training/train_mann.py, runtime/web/animalnet.js) is original.
+
+---------------------------------------------------------------------------------------------------
+Animal models (assets/models/), from Sketchfab via the Objaverse mirror on Hugging Face, re-packed
+with training/pack_models.py (animations removed, textures resized to at most 1024 px; geometry,
+skins and materials unchanged).
+
+  dog.glb       "Animated Dog, Shiba Inu" by quander, CC BY 4.0
+                https://sketchfab.com/3d-models/9abfce885a834399b2c3ccaed51cd474
+  wolf.glb      "Wolf" by HiagoTadeu, CC BY 4.0
+                https://sketchfab.com/3d-models/9e7aceacef0f4486b605abdf1f62e4ac
+  fox.glb       "Fox" by alexanders823, CC BY 4.0
+                https://sketchfab.com/3d-models/4e37c303f8a241aaa2511bd9f3019273
+  cat.glb       "Cat - Walking" by pamoan10, CC BY-NC 4.0 (non-commercial)
+                https://sketchfab.com/3d-models/827aa2c7951747599629700703050673
+  horse.glb     "Horse" by alainsorazu, CC BY-SA 4.0 (the re-packed file is shared under CC BY-SA 4.0)
+                https://sketchfab.com/3d-models/bef74ed402cc40e996eea028668d3c1c
+  bear.glb      "Bear" by Nyilonelycompany, CC BY 4.0
+                https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27
+  elephant.glb  "walking elephant" by syaharanichan, CC BY 4.0
+                https://sketchfab.com/3d-models/2705e7483341479e8015d996cd766611
+  tiger.glb     "Running Tiger" by francescolima74, CC BY 4.0
+                https://sketchfab.com/3d-models/fc2c7fd74dd04e39935803b884c77258
+  jaguar.glb    "jaguar" by Ear.Rodriguez, CC BY 4.0
+                https://sketchfab.com/3d-models/91c61c329d2a4668816f81f08dfcd492
+  rabbit.glb    "Rabbit Rigged" by FourthGreen, CC BY 4.0
+                https://sketchfab.com/3d-models/e7213589744d436b9d96e2dbb31198a5
+
+---------------------------------------------------------------------------------------------------
+three.js (runtime/web/vendor/three/), MIT licence, Copyright 2010-2024 three.js authors
+(runtime/web/vendor/three/LICENSE).
