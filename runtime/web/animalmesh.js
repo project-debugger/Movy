@@ -24,6 +24,7 @@ const HEAD_LIMIT = { yaw: 40, up: 30, down: 50, roll: 10 }, NECK_LIMIT = { yaw: 
 //   default is the dog's; headLift (degrees) raises the dog's neck and head for species that carry the head higher
 // style: speed (gait speed factor), cadence (step-rate factor on top of size), maxGait 'run' (no gallop), bound (paired legs: hopping),
 //   legReach (network legs longer than the model's: straighter legs), metaStiff (0-1: lower leg pulled toward the body's down axis),
+//   gait 'rabbit' (legs and back from rabbitgait.js: hop-walk and half-bound), gaitSpeed ({ walk, run, sprint } speed factors),
 //   spineFlex (0-1: how much of the dog's back bend a stiffer-backed species keeps), scapula (0-1: shoulder-blade swing kept), tail ({ hz: [root, tip], damping, inertia }: follow-through)
 export const ANIMAL_MODELS = {
   dog: {
@@ -140,7 +141,7 @@ export const ANIMAL_MODELS = {
     },
   },
   rabbit: {
-    name: 'Rabbit', file: 'rabbit.glb', hips: 0.17, style: { bound: true, cadence: 1.15 },
+    name: 'Rabbit', file: 'rabbit.glb', hips: 0.17, style: { gait: 'rabbit', cadence: 1.15, gaitSpeed: { walk: 0.45, sprint: 1.25 } },
     credit: { title: 'Rabbit Rigged', author: 'FourthGreen', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/e7213589744d436b9d96e2dbb31198a5' },
     rig: {
       root: 'Root_M_02', pelvis: 'Root_M_02', spine: ['Spine1_M_011', 'Spine2_M_012', 'Chest_M_013'],

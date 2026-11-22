@@ -42,6 +42,7 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run, facing separate from travel for strafing, heel-and-ball foot planting with soft two-bone IK) and a mannequin body |
 | `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, a muscle and breathing shader |
+| `runtime/web/rabbitgait.js` | The rabbit's own gait (hop-walk and half-bound) for legs and back, steered by the network |
 | `runtime/web/animals.js` | Per-species proportions, speeds and styles (also draws a simple primitive body when no model is loaded) |
 | `runtime/web/gguf.js` | GGUF reader (float16 and int8 tensors, about 50 lines) |
 | `runtime/web/wasm/` | Source of the SIMD kernel (`mix_simd.wat`) and the script that rebuilds the embedded module |
@@ -110,9 +111,17 @@ current pose + joint velocities ──────────────┘   
   diverge; bone lengths restored every step; planted paws and feet pinned until they fall 20 cm behind the network's
   (animals, at the recorded dog's size, scaled with the body) / 10 cm (humans); the player path's spring half-life is 0.08 s for animals and 0.16 s for humans.
 - **Other species**: the dog's motion is re-proportioned to each body (leg lengths measured on the model)
-  and time-scaled by size, so big animals step more slowly. Per-species styles sit on top: rabbits bound with
-  each pair of legs together, elephants never gallop, horses run faster, cats and foxes step quicker, and horses,
-  elephants and bears keep a stiffer back and shoulder blades than the dog the motion comes from.
+  and time-scaled by size, so big animals step more slowly. Per-species styles sit on top: elephants never gallop,
+  horses run faster, cats and foxes step quicker, and horses, elephants and bears keep a stiffer back and shoulder
+  blades than the dog the motion comes from.
+- **Rabbits** move their own way (`runtime/web/rabbitgait.js`): a dog's legs are the wrong pattern for an animal that
+  hops, so the network only steers the rabbit (path, speed, turns, and the leap / lie down / rear up actions, which
+  cross-fade in) while its legs and back follow a rabbit gait. Slowly, it hop-walks: the front paws step one after the
+  other, then both hind feet come forward together under the body (lifting only once both front paws are down), the
+  back rounding as they come through and the body surging forward with each hop. Fast, it half-bounds: both hind feet
+  push off together into a flight, the front paws land one after the other, the back curls so the hind feet swing
+  forward beside them, and it runs on its toes. Planted paws stay exactly where they landed; when it stops, it
+  finishes its step and sits.
 
 ### What keeps the motion smooth
 
@@ -126,6 +135,10 @@ current pose + joint velocities ──────────────┘   
   loose at the tip, and the body's acceleration pushes it the other way: tails lag turns, whip and bob with the
   stride instead of moving like a rigid handle.
 - **Soft IK.** The human legs never ask for a fully straight knee (the solution snaps there); the target is eased in.
+- **Standing still means still.** With no input, the network's root kept creeping at about 0.06 m/s at dog scale (a
+  dog slid 26 cm in 5 s while "standing", dragging its planted paws); that slow creep is removed (eased in and out
+  over 0.15 s, never touching real stops, leaps or rearing), so animals settle and stay put while still breathing and
+  shifting their weight.
 
 ## Performance
 

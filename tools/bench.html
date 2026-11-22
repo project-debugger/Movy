@@ -20,6 +20,7 @@ const q = new URLSearchParams(location.search);
 const rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/Movy-Animals.gguf', key = q.get('animal') || 'dog';
 const hz = +(q.get('hz') || 60), seconds = +(q.get('t') || 40);
 if (q.get('maxlag')) globalThis.MOVY_MAXLAG = +q.get('maxlag');
+if (q.get('nostill')) globalThis.MOVY_NO_STILL = true;
 const fetchBuffer = async (p) => { const r = await fetch(p.startsWith('..') || p.startsWith('/') ? p : '../' + p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.arrayBuffer(); };
 const { readAnimalNet } = await import(`${rt}/gguf.js`);
 const { DogNet, NeuralAnimal } = await import(`${rt}/animalnet.js`);
@@ -76,7 +77,7 @@ try {
     if (s[0] !== lastEvent) { lastEvent = s[0]; if (s[3]) cmd.action = s[3]; if (s[0] === 7) turnStart = t; if (s[0] === 13) stopStart = t; }
     const t0 = performance.now(); a.update(cmd, dt); const c = performance.now() - t0;
     if (t > 0.5) costs.push(c);
-    if (q.get('debug') && t > 12.5 && t < 16) speeds.push([+t.toFixed(2), +a.speed.toFixed(3)]);
+    if (q.get('debug') && t > (+q.get('t0') || 12.5) && t < (+q.get('t1') || 16)) speeds.push([+t.toFixed(2), +a.speed.toFixed(3), +(a.stillW ?? 0).toFixed(2), +(a.lieS ?? 0).toFixed(2)]);
     // responsiveness
     if (turnStart !== null && turnTime === null && a.rootVel) { const y = Math.atan2(a.rootVel[0], a.rootVel[1]); if (Math.abs(Math.atan2(Math.sin(y - Math.PI / 2), Math.cos(y - Math.PI / 2))) < 0.15) turnTime = t - turnStart; }
     if (stopStart !== null && stopSpeed === null) stopSpeed = a.speed;
