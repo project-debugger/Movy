@@ -28,8 +28,8 @@ const passed = (p0, d, x) => d > 0 && frac(x - p0) > 0 && frac(x - p0) <= d;
 // footfall pattern per speed blend s (0 slow hop-walk, 1 half-bound), phases of one stride (front-left lands at 0)
 function pattern(s) {
   return {
-    td: [0, lerp(0.22, 0.08, s), lerp(0.5, 0.28, s), lerp(0.51, 0.30, s)], // touchdown: LF, RF, LH, RH
-    duty: [lerp(0.5, 0.24, s), lerp(0.5, 0.24, s), lerp(0.72, 0.30, s), lerp(0.71, 0.30, s)],
+    td: [0, lerp(0.22, 0.08, s), lerp(0.43, 0.28, s), lerp(0.44, 0.30, s)], // touchdown: LF, RF, LH, RH
+    duty: [lerp(0.42, 0.24, s), lerp(0.42, 0.24, s), lerp(0.79, 0.30, s), lerp(0.78, 0.30, s)],
   };
 }
 
@@ -37,8 +37,12 @@ export class RabbitGait {
   constructor(animal) {
     this.a = animal; const ix = animal.ix, m = animal.net.meta;
     this.ix = ix; this.P = animal.P;
-    // rest pose in the body frame (x left, y up, z forward), the species' proportions, lowest paw on the ground
+    // rest pose in the body frame (x left, y up, z forward), lowest paw on the ground. With a skinned model it is the
+    // model's own skeleton (its bind pose): the dog-shaped network skeleton put a rabbit's shoulders 5-6 cm too far
+    // forward and gave it the dog's long forearm and short paw, so the real front legs stretched out or folded inside
+    // the chest to reach the paws the gait planted
     const lp = animal.localPose(m.start_pose), paws = ['LeftHandEnd', 'RightHandEnd', 'LeftFootEnd', 'RightFootEnd'].map((n) => ix[n]);
+    if (animal.model) this.fromModel(lp, animal.model);
     const low = Math.min(...paws.map((j) => lp[j * 3 + 1]));
     for (let j = 0; j < this.P; j++) lp[j * 3 + 1] -= low;
     this.rest = lp;
@@ -54,14 +58,37 @@ export class RabbitGait {
       return { ...L, j, l1: this.len(ch[0], ch[1]), l2: this.len(ch[1], ch[2]), l3: this.len(ch[2], ch[3]),
         // paw's neutral spot: sideways as at rest; fore-aft relative to its hip / shoulder - hind toes a little ahead of
         // the hip (the long hind foot sits under the body), front paws a little ahead of the shoulder
-        off: [tip[0], L.front ? 0.15 * (this.len(ch[0], ch[1]) + this.len(ch[1], ch[2])) : 0.35 * this.len(ch[2], ch[3])],
+        off: [tip[0], L.front ? 0.05 * (this.len(ch[0], ch[1]) + this.len(ch[1], ch[2])) + 0.55 * this.len(ch[2], ch[3]) : tip[2] - root[2] + 0.2 * this.len(ch[2], ch[3])],
         stance: true, p: [0, 0], lift: [0, 0], land: [0, 0], liftPhase: 0, y: 0 };
     });
-    this.hipH = hipJ; this.armH = armJ;
+    // heights while moving, from the leg lengths: hips over a crouched hind leg (knee and hock bent, heel up about 30
+    // degrees), shoulders over a front leg standing nearly straight with the paw at about 45 degrees - rump high, as
+    // in a hopping rabbit. Standing still, the hips return toward the model's own resting height.
+    const H = this.legs[2], F = this.legs[0];
+    this.hipRest = hipJ; this.hipH = 0.82 * (H.l1 + H.l2) + 0.5 * H.l3; this.armH = armJ;
+    this.armStand = 0.93 * (F.l1 + F.l2) + 0.7 * F.l3;
+    { const a = R(`LeftFoot`), b = R(`LeftFootEnd`); this.restBetaH = Math.asin(clamp((a[1] - b[1]) / Math.max(1e-6, H.l3), 0, 1)); }
     this.hipZ = (R('LeftUpLeg')[2] + R('RightUpLeg')[2]) / 2; this.armZ = (R('LeftArm')[2] + R('RightArm')[2]) / 2; // updated by pose()
     this.hipZ0 = this.hipZ; this.armZ0 = this.armZ; // at rest (where paws settle when the rabbit stops)
     this.phase = 0; this.s = 0; this.moving = false; this.contacts = [1, 1, 1, 1];
     this.out = new Float32Array(this.P * 3); this.planted = false;
+  }
+  // network points moved onto the model's bones at rest (model space: upright, facing +Z, metres), centred between
+  // the hip and shoulder joints; the tail keeps the network's shape, hung from the model's pelvis
+  fromModel(lp, model) {
+    const ix = this.ix, get = (n) => { const j = ix[n] * 3; return [lp[j], lp[j + 1], lp[j + 2]]; };
+    const set = (n, v) => { const j = ix[n] * 3; lp[j] = v[0]; lp[j + 1] = v[1]; lp[j + 2] = v[2]; };
+    const R = (o) => { const p = model.restP.get(o); return [p.x, p.y, p.z]; }, V = (p) => [p.x, p.y, p.z];
+    const tail = ['Tail', 'Tail1', 'Tail1End'].map((n) => { const a = get(n), h = get('Hips'); return [a[0] - h[0], a[1] - h[1], a[2] - h[2]]; });
+    const pts = { Hips: R(model.pelvis), Spine: R(model.pelvis), Spine1: V(model.spine1), Neck: R(model.neck[0]), Head: R(model.head), HeadEnd: V(model.nose0) };
+    for (const [S, s] of [['Left', 'L'], ['Right', 'R']]) {
+      const f = model.front[s].bones, h = model.hind[s].bones;
+      pts[`${S}Shoulder`] = R(f[0] || f[1]); pts[`${S}Arm`] = R(f[1]); pts[`${S}ForeArm`] = R(f[2]); pts[`${S}Hand`] = f[3] ? R(f[3]) : V(model.front[s].tip0); pts[`${S}HandEnd`] = V(model.front[s].tip0);
+      pts[`${S}UpLeg`] = R(h[0]); pts[`${S}Leg`] = R(h[1]); pts[`${S}Foot`] = h[2] ? R(h[2]) : V(model.hind[s].tip0); pts[`${S}FootEnd`] = V(model.hind[s].tip0);
+    }
+    const hz = (pts.LeftUpLeg[2] + pts.RightUpLeg[2]) / 2, sz = (pts.LeftArm[2] + pts.RightArm[2]) / 2, cx = (pts.LeftUpLeg[0] + pts.RightUpLeg[0]) / 2, cz = (hz + sz) / 2;
+    for (const [n, v] of Object.entries(pts)) set(n, [v[0] - cx, v[1], v[2] - cz]);
+    const hp = get('Hips'); ['Tail', 'Tail1', 'Tail1End'].forEach((n, k) => set(n, [hp[0] + tail[k][0], hp[1] + tail[k][1], hp[2] + tail[k][2]]));
   }
   // body frame -> world (same convention as NeuralAnimal.toWorldPose)
   frame() { const a = this.a, c = Math.cos(a.yaw), s = Math.sin(a.yaw), S = a.scale; return { c, s, x: a.pos[0] * S, z: a.pos[1] * S }; }
@@ -102,12 +129,12 @@ export class RabbitGait {
     const tdH = pat.td[2], dH = pat.duty[2], mid = frac(tdH + dH + (1 - dH) / 2), foreMid = (pat.td[1] + pat.duty[1]) / 2;
     const act = this.moving ? 1 : 0;
     this.act = lerp(this.act ?? 0, act, 1 - Math.exp(-dt / 0.12)); const A = this.act, ph = this.phase;
-    const hipY = this.hipH * (lerp(0.9, 0.86, s) + A * lerp(0.03, 0.09, s) * Math.cos(TAU * (ph - mid)));       // highest in the hop / flight
-    const armY = this.armH * (lerp(0.97, 0.92, s) + A * lerp(0.02, 0.06, s) * Math.cos(TAU * (ph - foreMid - 0.5))); // lowest on the front paws
+    const hipY = lerp(this.hipRest * 0.97, this.hipH * lerp(1, 0.95, s), A) * (1 + A * lerp(0.03, 0.09, s) * Math.cos(TAU * (ph - mid))); // highest in the hop / flight
+    const armY = this.armStand * (lerp(1.0, 0.95, s) + A * lerp(0.02, 0.05, s) * Math.cos(TAU * (ph - foreMid - 0.5))); // lowest on the front paws
     const flex = A * lerp(14, 24, s) * DEG * Math.cos(TAU * (ph - tdH));                                   // + rounded (gathered), - stretched
     // surge: the body moves fastest while the hind feet are in the air (mid hind swing) and nearly stops while they are
     // planted, around a steady average (the network's path); without it the planted hind feet trail far behind
-    const surge = A * lerp(0.13, 0.05, s) * Lb * Math.sin(TAU * (ph - frac(tdH - (1 - dH) / 2)));
+    const surge = A * lerp(0.08, 0.04, s) * Lb * Math.sin(TAU * (ph - frac(tdH - (1 - dH) / 2)));
     this.pose(hipY, armY, flex, s, surge);
     // ---- paws: planted paws stay; swinging paws arc from lift-off to a landing spot half a stance ahead of their anchor
     const stanceT = (k) => pat.duty[k] / freq;
@@ -140,9 +167,9 @@ export class RabbitGait {
       // paw segment angle above the ground (radians): hind feet land fairly flat and rise onto the toes through the
       // push; in swing the paw folds back, then reaches forward before landing. Front paws stand steeper.
       let beta;
-      if (L.front) beta = L.stance ? lerp(lerp(55, 60, s), lerp(75, 95, s), L.sp) * DEG : lerp(lerp(75, 95, s), lerp(55, 60, s), sstep(L.u)) * DEG + Math.sin(Math.PI * L.u) * lerp(50, 70, s) * DEG;
-      else beta = L.stance ? lerp(lerp(12, 22, s), lerp(35, 70, s), L.sp * L.sp) * DEG : lerp(lerp(35, 70, s), lerp(12, 22, s), sstep(L.u)) * DEG + Math.sin(Math.PI * L.u) * lerp(25, 45, s) * DEG;
-      if (!this.moving && L.stance && !L.front) beta = lerp(beta, 8 * DEG, 1 - A); // standing still: hind feet flat
+      if (L.front) beta = L.stance ? lerp(lerp(38, 45, s), lerp(65, 85, s), L.sp) * DEG : lerp(lerp(65, 85, s), lerp(38, 45, s), sstep(L.u)) * DEG + Math.sin(Math.PI * L.u) * lerp(50, 70, s) * DEG;
+      else beta = L.stance ? lerp(lerp(28, 32, s), lerp(45, 70, s), L.sp * L.sp) * DEG : lerp(lerp(45, 70, s), lerp(28, 32, s), sstep(L.u)) * DEG + Math.sin(Math.PI * L.u) * lerp(25, 45, s) * DEG;
+      if (!this.moving && L.stance && !L.front) beta = lerp(beta, this.restBetaH, 1 - A); // standing still: the model's own foot angle
       const wx = T[0] - fw[0] * Math.cos(beta) * L.l3, wy = T[1] + Math.sin(beta) * L.l3, wz = T[2] - fw[1] * Math.cos(beta) * L.l3;
       const root = [W[r0 * 3], W[r0 * 3 + 1], W[r0 * 3 + 2]];
       // knee / stifle points forward on hind legs, the elbow backward on front legs
