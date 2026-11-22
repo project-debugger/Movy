@@ -21,6 +21,7 @@
   #knob { position: absolute; left: 39px; top: 39px; width: 52px; height: 52px; border-radius: 50%; background: var(--glass); pointer-events: none; }
   body.touch #joy { display: block; }
   body.touch #keys { display: none; }
+  body.human #keys .a, body:not(.human) #keys .h { display: none; }
   #err { color: #ffb4a1; }
   #err:empty { display: none; }
 </style>
@@ -34,13 +35,15 @@
   <span class="chip" id="err"></span>
 </div>
 <div id="joy" aria-label="Move"><div id="knob"></div></div>
-<div id="keys"><span><b>WASD</b>move</span><span><b>Shift</b>gallop</span><span><b>Z</b>walk</span><span><b>Space</b>leap</span>
-  <span><b>E</b>lie down</span><span><b>L</b>rear up</span><span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
+<div id="keys"><span><b>WASD</b>move</span><span class="a"><b>Shift</b>gallop</span><span class="h"><b>Shift</b>run</span><span class="a"><b>Z</b>walk</span><span class="h"><b>Z</b>slow walk</span>
+  <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>C</b>strafe (face the camera)</span>
+  <span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
 <script type="importmap">{ "imports": { "three": "./runtime/web/vendor/three/three.module.min.js", "three/addons/": "./runtime/web/vendor/three/addons/" } }</script>
 <script type="module">
 import * as THREE from 'three';
-import { readAnimalNet } from './runtime/web/gguf.js';
+import { readMovyNet } from './runtime/web/gguf.js';
 import { DogNet, NeuralAnimal } from './runtime/web/animalnet.js';
+import { NeuralHuman } from './runtime/web/humannet.js';
 import { ANIMAL_MODELS, loadAnimalModel } from './runtime/web/animalmesh.js';
 
 const $ = (s) => document.querySelector(s);
@@ -54,7 +57,7 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color('#dde4ec'); 
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 200);
 scene.add(new THREE.HemisphereLight('#f4f7fb', '#7c705f', 1.6));
 const sun = new THREE.DirectionalLight('#fff4e5', 2.4); sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 40 });
+sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.02; Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 40 });
 scene.add(sun, sun.target);
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#b9b2a4', roughness: 0.95 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
@@ -91,32 +94,42 @@ joyEl.addEventListener('pointerup', () => { joy[0] = joy[1] = 0; knob.style.tran
 // what NeuralAnimal.update() takes: a world-space move direction, a gait and an optional one-shot action
 function command() {
   let ix = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), iy = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-  let gait = keys.has('KeyZ') ? 'walk' : 'run';
+  let gait = keys.has('KeyZ') ? 'walk' : animal?.isHuman ? 'walk' : 'run';
   const jm = Math.hypot(joy[0], joy[1]);
   if (jm > 0.15) { ix = joy[0]; iy = joy[1]; gait = jm > 0.7 ? 'run' : 'walk'; }
   const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
-  if (keys.has('ShiftLeft') || keys.has('ShiftRight')) gait = 'sprint';
+  if (keys.has('ShiftLeft') || keys.has('ShiftRight')) gait = animal?.isHuman ? 'run' : 'sprint';
+  if (animal?.isHuman && keys.has('KeyZ')) gait = 'crouch'; // a slow walk
   const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw); // camera-relative: forward (fx, fz), right (-fz, fx)
   const action = pending; pending = null;
-  return { move: [-fz * ix + fx * iy, fx * ix + fz * iy], gait, action };
+  const face = keys.has('KeyC') ? [fx, fz] : null; // strafe: keep facing where the camera looks
+  return { move: [-fz * ix + fx * iy, fx * ix + fz * iy], gait, action, face };
 }
 
-// ---- network + animals
-const { meta, buffer } = readAnimalNet(await fetchBuffer('models/aianimal.gguf'));
+// ---- networks (one per kind of body, shared by every character of that kind) + characters
+const { meta, buffer } = readMovyNet(await fetchBuffer('models/aianimal.gguf'));
 const net = new DogNet(meta, buffer);
+let humanNet = null;
+const loadHumanNet = async () => { if (!humanNet) { const h = readMovyNet(await fetchBuffer('models/aihuman.gguf')); humanNet = new DogNet(h.meta, h.buffer); } return humanNet; };
 const sel = $('#species');
+sel.add(new Option('Human', 'human'));
 for (const [k, c] of Object.entries(ANIMAL_MODELS)) sel.add(new Option(c.name, k));
 const startKey = new URLSearchParams(location.search).get('animal');
-if (startKey in ANIMAL_MODELS) sel.value = startKey;
+sel.value = startKey in ANIMAL_MODELS || startKey === 'human' ? startKey : 'dog';
 let animal = null;
 async function setAnimal(key) {
   $('#err').textContent = '';
-  let model = null;
-  try { model = await loadAnimalModel(THREE, key, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }
   const xz = animal ? animal.worldXZ() : [0, 0], yaw = animal ? animal.yaw : 0;
+  let next;
+  if (key === 'human') { next = new NeuralHuman(THREE, scene, await loadHumanNet()); next.isHuman = true; }
+  else {
+    let model = null;
+    try { model = await loadAnimalModel(THREE, key, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }
+    next = new NeuralAnimal(THREE, scene, key, net, model);
+  }
   animal?.dispose();
-  animal = new NeuralAnimal(THREE, scene, key, net, model);
-  animal.teleport(xz[0], xz[1], yaw);
+  animal = next; animal.teleport(xz[0], xz[1], yaw);
+  document.body.classList.toggle('human', key === 'human');
 }
 sel.addEventListener('change', () => setAnimal(sel.value).then(() => sel.blur()));
 await setAnimal(sel.value);
@@ -127,7 +140,7 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (animal) {
     const t0 = performance.now(); animal.update(command(), dt); cost += (performance.now() - t0 - cost) * 0.05;
-    const [x, z] = animal.worldXZ(), size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = size * 0.7;
+    const [x, z] = animal.worldXZ(), size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = animal.isHuman ? 1.0 : size * 0.7;
     camera.position.set(x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * d, h + Math.sin(cam.pitch) * d, z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * d);
     camera.lookAt(x, h, z);
     sun.position.set(x + 6, 10, z + 4); sun.target.position.set(x, 0, z);
@@ -135,7 +148,7 @@ renderer.setAnimationLoop((now) => {
   }
   renderer.render(scene, camera);
 });
-window.MOVY = { get animal() { return animal; }, net, keys, setAnimal };
+window.MOVY = { get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, cam };
 </script>
 </body>
 </html>

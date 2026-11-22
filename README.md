@@ -1,13 +1,18 @@
 # Movy
 
-**Tiny neural locomotion for games.** A 1.5 MB motion network that turns a joystick direction and a gait into
-natural walking, trotting, galloping, leaping, lying down and rearing up, one frame at a time, on the CPU.
-No GPU, no animation clips, no engine plug-in: a few hundred lines of JavaScript and one model file.
+**Tiny neural locomotion for games.** Two small motion networks, one for animals and one for humans, that turn a
+joystick direction and a gait into natural walking, trotting, galloping, running, strafing, leaping, lying down and
+rearing up, one frame at a time, on the CPU. Each model is a single 0.34 MB file (8-bit weights). No GPU, no
+animation clips, no engine plug-in: a few hundred lines of JavaScript per body type.
 
 ![Six animals driven by the same Movy network: horse, tiger, dog, elephant, fox, wolf](docs/images/animals.png)
 
-*Every pose above comes from the same network, running live in the demo: horse, tiger, dog, elephant, fox and
+*Every pose above comes from the same animal network, running live in the demo: horse, tiger, dog, elephant, fox and
 wolf. Each is a realistic skinned model whose bones follow the network's joints.*
+
+![The human network: walking (left) and running (right)](docs/images/human.jpg)
+
+*The human network, walking and running, on the built-in mannequin body.*
 
 ## Try it
 
@@ -17,9 +22,14 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-`WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up, drag to turn the camera, wheel to
-zoom. On a phone, a joystick appears instead. Pick from 10 animals in the menu: dog, wolf, fox, cat, horse, bear,
-elephant, tiger, jaguar, rabbit. Add `?animal=horse` to the address to start with one.
+Pick a character in the menu: **Human**, or one of 10 animals (dog, wolf, fox, cat, horse, bear, elephant, tiger,
+jaguar, rabbit). Add `?animal=horse` or `?animal=human` to the address to start with one. On a phone, a joystick
+appears instead of the keys.
+
+- **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
+- **Human**: `WASD` walk, `Shift` run, `Z` slow walk, hold `C` to strafe (keep facing where the camera looks, so
+  `A`/`D` side-step and `S` walks backwards).
+- Drag to turn the camera, wheel to zoom.
 
 ![The demo: a wolf trotting, with the animal picker, speed and per-frame cost](docs/images/demo.jpg)
 
@@ -27,111 +37,197 @@ elephant, tiger, jaguar, rabbit. Add `?animal=horse` to the address to start wit
 
 | Path | What it is |
 |---|---|
-| `models/aianimal.gguf` | The model: 0.77 M float16 weights + metadata in one 1.5 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
-| `runtime/web/animalnet.js` | `DogNet` (the network, WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
-| `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, a muscle and breathing shader |
+| `models/aianimal.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
+| `models/aihuman.gguf` | The human model: 0.31 M weights, same format, 0.34 MB |
+| `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
+| `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run, facing separate from travel for strafing, heel-and-ball foot planting with soft two-bone IK) and a mannequin body |
+| `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, a muscle and breathing shader |
 | `runtime/web/animals.js` | Per-species proportions, speeds and styles (also draws a simple primitive body when no model is loaded) |
-| `runtime/web/gguf.js` | GGUF reader (about 40 lines) |
+| `runtime/web/gguf.js` | GGUF reader (float16 and int8 tensors, about 50 lines) |
 | `runtime/web/wasm/` | Source of the SIMD kernel (`mix_simd.wat`) and the script that rebuilds the embedded module |
 | `assets/models/` | 10 rigged animal models (glTF, 0.2–1.9 MB each), Creative Commons, credited in [NOTICE](NOTICE) |
-| `training/` | Everything to retrain the model from the raw motion capture and pack it |
+| `training/` | Everything to retrain both models from the raw motion capture and pack them |
+| `tools/` | Headless benchmarks and checks (cost, smoothness, foot sliding, responsiveness, JS/PyTorch parity), a frame capturer and a CPU profiler |
 | `index.html` | The playable demo |
 
 ## Use it in your own page
 
 ```js
 import * as THREE from 'three';
-import { readAnimalNet } from './runtime/web/gguf.js';
+import { readMovyNet } from './runtime/web/gguf.js';
 import { DogNet, NeuralAnimal } from './runtime/web/animalnet.js';
+import { NeuralHuman } from './runtime/web/humannet.js';
 import { loadAnimalModel } from './runtime/web/animalmesh.js';
 
-const buf = await (await fetch('models/aianimal.gguf')).arrayBuffer();
-const { meta, buffer } = readAnimalNet(buf);
-const net = new DogNet(meta, buffer);                             // one network, shared by every animal
+const load = async (url) => { const { meta, buffer } = readMovyNet(await (await fetch(url)).arrayBuffer()); return new DogNet(meta, buffer); };
+const animalNet = await load('models/aianimal.gguf');             // one network, shared by every animal
+const humanNet = await load('models/aihuman.gguf');               // one network, shared by every human
 
 const fetchBuffer = async (p) => (await fetch(p)).arrayBuffer();
 const model = await loadAnimalModel(THREE, 'wolf', fetchBuffer);  // or null for a simple primitive body
-const wolf = new NeuralAnimal(THREE, scene, 'wolf', net, model);
+const wolf = new NeuralAnimal(THREE, scene, 'wolf', animalNet, model);
+const person = new NeuralHuman(THREE, scene, humanNet);
 
-// every frame: world-space direction (x, z), gait 'walk' | 'run' | 'sprint', optional one-shot action
-wolf.update({ move: [0, 1], gait: 'run', action: null }, dt);    // actions: 'jump', 'sit' (lie down / get up), 'block' (rear up)
-wolf.speed;        // current ground speed, m/s
-wolf.worldXZ();    // position, for your camera
+// every frame: world-space direction (x, z), a gait, an optional one-shot action (animals) or facing (humans)
+wolf.update({ move: [0, 1], gait: 'run', action: null }, dt);    // gaits 'walk' | 'run' | 'sprint'; actions 'jump', 'sit', 'block' (rear up)
+person.update({ move: [1, 0], gait: 'walk', face: [0, 1] }, dt);  // gaits 'crouch' (slow) | 'walk' | 'run'; face: null = face the travel direction
+wolf.speed; person.speed;          // current ground speed, m/s
+wolf.worldXZ(); person.worldXZ();  // position, for your camera
 ```
 
-`NeuralAnimal` steps the network at a fixed 60 Hz and interpolates between steps, so it behaves the same at any
-frame rate. To use your own rigged animal, add an entry to `ANIMAL_MODELS` in `animalmesh.js`: the file name, hip
-height, and the names of its pelvis, spine, neck, head, four leg chains and tail bones.
+Both controllers step their network at a fixed 60 Hz and interpolate between steps, so they behave the same at
+any frame rate. To use your own rigged animal, add an entry to `ANIMAL_MODELS` in `animalmesh.js`: the file name,
+hip height, and the names of its pelvis, spine, neck, head, four leg chains and tail bones.
 
 ## How it works
 
-Movy is a **mode-adaptive neural network** (after Zhang, Starke, Komura and Saito, *Mode-Adaptive Neural Networks
-for Quadruped Motion Control*, SIGGRAPH 2018), trained from scratch in this project on the authors' dog motion capture.
+Both networks are **mode-adaptive neural networks** (after Zhang, Starke, Komura and Saito, *Mode-Adaptive Neural
+Networks for Quadruped Motion Control*, SIGGRAPH 2018), trained from scratch in this project: the animal one on the
+authors' dog motion capture, the human one on the 100STYLE human motion capture (Mason, Starke and Komura, I3D 2022).
 
 ```
 joystick ─► desired path (spring, 1 s ahead) ─┐
 past 1 s of root motion ──────────────────────┼─► gating net ─► blend of 4 experts ─► next pose,
-current pose + joint velocities ──────────────┘   (24→64→64→4)   (279→256→256→205)    root motion, future path,
-                                                                                       paw contacts
+current pose + joint velocities ──────────────┘   (24→64→64→4)   (279→128→128→205)    root motion, future path,
+                                                                                       paw / foot contacts
                                        ▲                                                   │
                                        └────────────── autoregressive: fed back ───────────┘
 ```
 
-- **Input (279 values)**: 13 path samples from 1 s in the past to 1 s in the future (position, direction,
+- **Input (animals: 279 values)**: 13 path samples from 1 s in the past to 1 s in the future (position, facing,
   velocity, and three action labels: lie, jump, rear), then the 27 joint positions and velocities in the body's frame.
-- **Gating network (24 inputs)**: paw velocities, root velocity, path velocity at +0.5 s and +1 s, and the
-  labels. It decides how much of each of the 4 experts to use, so walking, trotting, galloping and the actions
-  get their own weights without anyone labelling gaits.
-- **Output (205 values)**: the next pose and joint velocities, root velocity and turn rate, the network's own
-  prediction of the next 1 s of path (blended with the player's input on the next step), and 4 paw contacts.
+  **Humans (259 values)**: the same path with one gait label (walk / run), then 28 joints.
+- **Gating network (24 inputs)**: paw or foot velocities, root velocity, path velocity (and, for humans, facing) at
+  +0.5 s and +1 s, and the labels. It decides how much of each of the 4 experts to use, so walking, trotting,
+  galloping, running and the actions get their own weights without anyone labelling gaits frame by frame.
+- **Output (animals 205, humans 211 values)**: the next pose and joint velocities, root velocity and turn rate, the
+  network's own prediction of the next 1 s of path (blended with the player's input on the next step), and 4 contacts
+  (animals: paws; humans: heel and ball of each foot).
+- **8-bit weights**: the expert weights are stored as int8 with one float16 scale per expert and output, after a
+  short quantisation-aware fine-tune (`--quant int8`); the validation loss is unchanged by the rounding. The runtime
+  expands them to float32 once, at load.
 - **Runtime extras** (not learned): inputs clamped to 8 standard deviations so harsh input can't make the network
-  diverge; bone lengths restored every frame; planted paws pinned until they would slide more than 10 cm; the
-  player path's spring half-life is 0.08 s, so the dog turns 90° in 0.5–0.6 s.
+  diverge; bone lengths restored every step; planted paws and feet pinned until they would slide more than 10 cm
+  (animals) / 6 cm (humans); the player path's spring half-life is 0.08 s for animals and 0.16 s for humans.
 - **Other species**: the dog's motion is re-proportioned to each body (leg lengths measured on the model)
   and time-scaled by size, so big animals step more slowly. Per-species styles sit on top: rabbits bound with
-  each pair of legs together, elephants never gallop, horses run faster, cats and foxes step quicker.
+  each pair of legs together, elephants never gallop, horses run faster, cats and foxes step quicker, and horses,
+  elephants and bears keep a stiffer back and shoulder blades than the dog the motion comes from.
 
-## Model card
+### What keeps the motion smooth
+
+- **C1 interpolation between network steps.** The network runs at 60 Hz (in the animal's own time: a horse's
+  steps come ~34 times a second). Rendered frames in between use cubic Hermite curves with backward-difference
+  tangents, so joint velocities are continuous across steps with no added latency (straight blending made each step
+  a small jolt).
+- **Filtered contacts.** The network's contact outputs can swing from swing to stance in one step; the rig sees
+  them through a short asymmetric filter (lands in ~25 ms, lifts in ~45 ms), so paws roll flat continuously.
+- **Follow-through.** Every tail bone chases its animated rotation on an underdamped spring, stiff at the root and
+  loose at the tip, and the body's acceleration pushes it the other way: tails lag turns, whip and bob with the
+  stride instead of moving like a rigid handle.
+- **Soft IK.** The human legs never ask for a fully straight knee (the solution snaps there); the target is eased in.
+
+## Performance
+
+Measured with `node tools/bench.mjs` (headless Chromium, cloud CPU, all 10 animals, a fixed 40 s script of walking,
+running, turning, stopping, a leap, lying down, rearing and random stress input), original against this version,
+same machine, run back to back:
+
+| Per frame (mean of 10 animals) | Before | Now |
+|---|---|---|
+| Model file | 1.55 MB (float16) | **0.34 MB** (int8) |
+| Network | 0.15–0.18 ms | **0.09 ms** |
+| Rig (skinned bones, IK, paws) | 0.15–0.17 ms | **0.11 ms** |
+| Total `update()` | 0.37–0.42 ms | **0.29–0.30 ms** |
+| Mean bone acceleration / jerk | 30.1 / 1976 | 27.8 / 1848 (smoother) |
+
+The rig is faster with bit-identical output (bone positions match the previous version to 1e-12 m over the whole
+script): it reads world matrices it has just computed instead of re-walking the hierarchy, and skins each paw's
+sole points with one matrix per bone instead of one per vertex. The human, with its mannequin, costs 0.11–0.14 ms
+per frame.
+
+## Model cards
+
+### Animals
 
 | | |
 |---|---|
-| **Model** | `aianimal` v0, architecture `mann-quadruped` |
-| **Size** | 0.77 M parameters, float16, 1.5 MB (`models/aianimal.gguf`) |
+| **Model** | `aianimal` v1, architecture `mann-quadruped` |
+| **Size** | 0.32 M parameters, int8 expert weights + float16, 0.34 MB (`models/aianimal.gguf`) |
 | **Training data** | 41 min of dog motion capture, 51 clips at 60 fps, mirrored left/right (Zhang, Starke, Komura, Saito 2018). About 3 min where the dog stands on a raised surface were dropped. Actions labelled automatically from posture: lying down, leaping (flight phases at speed), rearing (about 4 min in total) |
-| **Training** | 100 epochs over 253,336 samples, about 16 min on 4 CPU threads (PyTorch). 5 clips held out for validation |
-| **Loss** | Training 0.082, validation 0.242 (normalised MSE). The full per-epoch history is in the file's metadata (`training.history`) |
-| **Speed** | Network about 0.2 ms per step with WebAssembly SIMD (1.3 ms in plain JS). Network plus bone update for a skinned model: 1.5–2.4 ms per frame, measured in headless Chromium on a cloud CPU |
-| **Smoothness** | Frame-to-frame joint acceleration at or below the real recording in every gait (walk 1.7 vs 2.5 mm/frame², trot 5.3 vs 5.5, gallop 6.7 vs 7.6) |
-| **Parity** | The JS runtime matches PyTorch to 1e-6 on the test vector written by `training/parity.py` |
+| **Training** | 4 experts of 128 units, 40 epochs over 253,336 samples plus 2 int8 quantisation-aware epochs, about 6 min on 2 CPU threads (PyTorch). 5 clips held out for validation |
+| **Loss** | Validation 0.236 (normalised MSE; the previous 256-unit float16 model: 0.242). The full per-epoch history is in the file's metadata (`training.history`) |
+| **Speed** | Network about 0.09 ms per step with WebAssembly SIMD. Network plus bone update for a skinned model: 0.3 ms per frame |
+| **Parity** | The JS runtime matches PyTorch to 1e-6 on the test vector written by `training/parity.py` (`node tools/parity.mjs`) |
 | **Intended use** | Real-time quadruped locomotion in games, prototypes and research, **non-commercial** |
-| **Limitations** | Only the dog is real data: other species move with dog motion on their own proportions, so a horse gallops like a large dog and an elephant like a slow one. Flat ground only (no stairs, slopes or obstacles). Planted paws still slide about 0.15 m/s while moving (the recording: 0.10 m/s). This model does not do bipeds, humans or robots |
+| **Limitations** | Only the dog is real data: other species move with dog motion on their own proportions, so a horse gallops like a large dog and an elephant like a slow one (stiffer backs soften this). Flat ground only (no stairs, slopes or obstacles). Planted paws still slide a little while moving, slightly more than with the previous, 4× larger model |
 | **Licence** | Weights: CC BY-NC 4.0 ([MODEL_LICENSE](MODEL_LICENSE)). Code: Apache-2.0 ([LICENSE](LICENSE)) |
 
-A bigger network (6 experts, 320 units, 150 epochs) reached a lower validation loss (0.221) but drove worse in
-closed loop (stops 4× slower, more paw sliding, jerkier trot, twice the cost), so it was not shipped: a lower loss
-on held-out frames does not mean better control.
+Smaller is not automatically worse here: the 128-unit network has a lower validation loss than the previous 256-unit
+one (0.236 against 0.242; the larger one over-fitted: training loss 0.08) and drives a little more smoothly. Two
+things that looked good on numbers were not shipped. A bigger network (6 experts, 320 units) had a lower loss but
+drove worse in closed loop, and a "foot contact" loss (penalising paw velocity where the data says a paw is
+planted) halved the measured jerk only because the animal stopped moving its legs and glided. Look at the motion,
+not just the loss: `node tools/capture.mjs` renders frames from the demo.
+
+### Humans
+
+| | |
+|---|---|
+| **Model** | `aihuman` v0, architecture `mann-biped` |
+| **Size** | 0.31 M parameters, int8 expert weights + float16, 0.34 MB (`models/aihuman.gguf`) |
+| **Training data** | 100STYLE motion capture (Mason, Starke, Komura 2022), styles *Neutral* ("normal walking") and *Rushed* ("rushing about swinging arms for extra momentum", how people walk and run faster): forward, backward and sideways walking and running, standing and free transitions, 60 fps, mirrored left/right, about 17 min before mirroring. A walk/run label comes from the recording (transitions: from the heels' duty factor) |
+| **Training** | 4 experts of 128 units, 60 epochs over 106,824 samples plus 2 int8 quantisation-aware epochs, about 3 min on 3 CPU threads. Every 9th recording held out |
+| **Loss** | Validation 0.063 (normalised MSE) |
+| **Behaviour** | Walks at 0.8–1.75 m/s with no flight phase; runs at 1.9–2.2 m/s with both feet off the ground 19–24% of the time (the recording: 26%). Turns 90° in 0.77 s and stops in 0.58 s. Strafing: facing held within 1°, travel direction within 7–13° (sideways and backwards) |
+| **Smoothness** | Joint jerk of the network's own 60 Hz steps 240–480 m/s³ in steady walking and running, within the range of the recordings themselves (80–650 m/s³ from slow walk to rushed run) |
+| **Speed** | Network plus controller plus mannequin: 0.11–0.14 ms per frame |
+| **Intended use** | Real-time human locomotion in games, prototypes and research; commercial use allowed with attribution |
+| **Limitations** | Flat ground; walking and running only (no jumps, crouching, or actions); top speed about 2.2 m/s (a jog: 100STYLE was captured in a small room); below ~0.75 m/s the feet start to shuffle. The body is a mannequin built from primitives: there is no skinned human model yet |
+| **Licence** | Weights: CC BY 4.0 ([MODEL_LICENSE](MODEL_LICENSE)). Code: Apache-2.0 ([LICENSE](LICENSE)) |
 
 ## Train your own
 
 ```bash
 pip install -r training/requirements.txt
-# download the dog motion capture (CC BY-NC 4.0) from the AI4Animation project:
+
+# animals: the dog motion capture (CC BY-NC 4.0) from the AI4Animation project
 #   https://starke-consult.de/AI4Animation/SIGGRAPH_2018/MotionCapture.zip  → unzip into data/dog/
-python3 training/train_mann.py --data data/dog --out out/ --epochs 100 --minutes 30
+python3 training/train_mann.py --data data/dog --out out/ --hidden 128 --epochs 40 --quant int8 --qat-epochs 2
 python3 training/parity.py out/ out/parity.json          # test vector: PyTorch outputs from the exported weights
 python3 training/to_gguf.py out/ models/aianimal.gguf     # pack into one GGUF file
+node tools/parity.mjs models/aianimal.gguf out/parity.json
+
+# humans: 100STYLE (CC BY 4.0), https://zenodo.org/records/8127870 → 100STYLE.zip, unzip into data/
+python3 training/train_human.py --data data/100STYLE --out out_h/ --hidden 128 --epochs 60
+python3 training/parity.py out_h/ out_h/parity.json humannet
+python3 training/to_gguf.py out_h/ models/aihuman.gguf humannet
 ```
 
-`train_mann.py` also takes `--experts`, `--hidden`, `--batch`, `--threads`, `--noise` (noise on the input pose)
-and `--keep-best`. It runs on the CPU; at this size a GPU is not needed. `training/pack_models.py` re-packs
-Sketchfab glTF exports for the web (animations stripped, textures at most 1024 px).
+Both scripts take `--experts`, `--hidden`, `--batch`, `--threads`, `--noise` (noise on the input pose), `--quant`
+(`int8` or `none` for float16) and `--qat-epochs`; `train_mann.py` also `--keep-best` and `--foot-loss`, and
+`train_human.py` `--styles` (any 100STYLE styles, comma-separated). They run on the CPU; at this size a GPU is not
+needed. `training/pack_models.py` re-packs Sketchfab glTF exports for the web (animations stripped, textures at
+most 1024 px).
+
+## Measure it
+
+```bash
+node tools/bench.mjs                                   # all animals: cost split, smoothness, paw sliding, turn / stop times
+node tools/bench.mjs --model other.gguf --rt path/to/runtime/web --animals dog,horse   # compare a model or runtime
+node tools/bench.mjs --page tools/bench_human.html --animals human --model models/aihuman.gguf
+node tools/capture.mjs --animal horse --keys KeyD,ShiftLeft --seconds 1 --every 4 --out /tmp/frames   # frames (or --mp4)
+node tools/profile.mjs --animal horse                  # CPU profile, top functions
+```
 
 ## Licences
 
-- **Code** (`runtime/`, `training/`, `index.html`): Apache-2.0, see [LICENSE](LICENSE).
-- **Model weights** (`models/aianimal.gguf`): **CC BY-NC 4.0**, because they are trained on the MANN dog motion
-  capture, which is CC BY-NC 4.0. Non-commercial use only, with attribution; see [MODEL_LICENSE](MODEL_LICENSE).
+- **Code** (`runtime/`, `training/`, `tools/`, `index.html`): Apache-2.0, see [LICENSE](LICENSE).
+- **Animal model weights** (`models/aianimal.gguf`): **CC BY-NC 4.0**, because they are trained on the MANN dog
+  motion capture, which is CC BY-NC 4.0. Non-commercial use only, with attribution; see [MODEL_LICENSE](MODEL_LICENSE).
   For a commercial game, retrain on motion data you are allowed to use commercially.
+- **Human model weights** (`models/aihuman.gguf`): **CC BY 4.0**, because they are trained on 100STYLE, which is
+  CC BY 4.0. Commercial use allowed, with attribution; see [MODEL_LICENSE](MODEL_LICENSE).
 - **Animal models** (`assets/models/`): Creative Commons models from Sketchfab, each with its own author and licence
   (CC BY; the horse CC BY-SA; the cat CC BY-NC). See [NOTICE](NOTICE).
 - **three.js** (`runtime/web/vendor/three/`): MIT.

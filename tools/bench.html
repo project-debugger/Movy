@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Movy bench</title>
+</head>
+<body>
+<pre id="out">running…</pre>
+<script type="importmap">{ "imports": { "three": "../runtime/web/vendor/three/three.module.min.js", "three/addons/": "../runtime/web/vendor/three/addons/" } }</script>
+<script type="module">
+// Headless benchmark and motion-quality check for the Movy runtime (run by tools/bench.mjs).
+// Drives an animal (or the human) through a fixed, seeded script of commands at a jittered display rate and reports:
+//   cost      ms per update() (network + rig), mean and 95th percentile
+//   accel     mean bone acceleration (m/s^2) of the skinned bones the viewer sees; lower = smoother
+//   pops      99.9th percentile of the per-frame change in acceleration (m/s^3): the visible jolts
+//   slide     horizontal speed of planted feet (m/s); lower = better planting
+//   turn/stop seconds to turn 90 degrees while running / to come to rest (responsiveness, so smoothness is not bought with lag)
+import * as THREE from 'three';
+const q = new URLSearchParams(location.search);
+const rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/aianimal.gguf', key = q.get('animal') || 'dog';
+const hz = +(q.get('hz') || 60), seconds = +(q.get('t') || 40);
+const fetchBuffer = async (p) => { const r = await fetch(p.startsWith('..') || p.startsWith('/') ? p : '../' + p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.arrayBuffer(); };
+const { readAnimalNet } = await import(`${rt}/gguf.js`);
+const { DogNet, NeuralAnimal } = await import(`${rt}/animalnet.js`);
+const { loadAnimalModel } = await import(`${rt}/animalmesh.js`);
+const out = document.getElementById('out');
+try {
+  const buf = await fetchBuffer(modelUrl), { meta, buffer } = readAnimalNet(buf);
+  const net = new DogNet(meta, buffer);
+  const scene = new THREE.Scene();
+  const model = await loadAnimalModel(THREE, key, fetchBuffer);
+  const a = new NeuralAnimal(THREE, scene, key, net, model);
+  a.teleport(0, 0, 0);
+  // time split: network forward, rig (model.apply), muscle/breathing texture (model.body.update)
+  const split = { net: 0, rig: 0, fx: 0 }, wrap = (obj, fn, k) => { if (!obj || !obj[fn]) return; const f = obj[fn].bind(obj); obj[fn] = (...args) => { const t0 = performance.now(); const r = f(...args); split[k] += performance.now() - t0; return r; }; };
+  // jerk of the network's own 60 Hz steps (no interpolation), comparable with the motion capture
+  const stepJ = []; { const st = a.step.bind(a); let w1 = null, w2 = null, a1 = null; const Pn = a.P; a.step = (dt) => { st(dt); const w = Float32Array.from(a.world);
+    if (w1 && w2) { const A = new Float32Array(w.length); for (let i = 0; i < w.length; i++) A[i] = (w[i] - 2 * w1[i] + w2[i]) * 3600;
+      if (a1) { let s = 0; for (let j = 0; j < Pn; j++) s += Math.hypot(A[j * 3] - a1[j * 3], A[j * 3 + 1] - a1[j * 3 + 1], A[j * 3 + 2] - a1[j * 3 + 2]) * 60; stepJ.push(s / Pn * a.timeScale ** 3); } a1 = A; }
+    w2 = w1; w1 = w; }; }
+  wrap(net, 'forward', 'net'); wrap(model, 'apply', 'rig'); wrap(model?.body, 'update', 'fx');
+  // seeded RNG
+  let seed = 12345; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const dir = (deg) => [Math.sin(deg * Math.PI / 180), Math.cos(deg * Math.PI / 180)];
+  // the script: [start s, move, gait, action]
+  const script = [
+    [0, [0, 0], 'run'], [1, dir(0), 'walk'], [4, dir(0), 'run'], [7, dir(90), 'run'], [10, dir(90), 'sprint'], [13, [0, 0], 'run'],
+    [15, dir(270), 'run'], [18, dir(270), 'run', 'jump'], [19, dir(270), 'run'], [21, [0, 0], 'run'], [23, [0, 0], 'run', 'sit'],
+    [26, [0, 0], 'run', 'sit'], [28, [0, 0], 'run', 'block'], [31, null, null], [37, [0, 0], 'run'],
+  ];
+  const at = (t) => { let s = script[0]; for (const e of script) if (e[0] <= t) s = e; return s; };
+  let stress = { move: [0, 0], gait: 'run', next: 0 };
+  // bones the viewer sees
+  const bones = model ? [...model.driven, ...[model.front.L, model.front.R, model.hind.L, model.hind.R].flatMap((l) => l.tip)] : [];
+  const feet = model ? [model.front.L, model.front.R, model.hind.L, model.hind.R].map((l) => l.tip[0]) : [];
+  const P = (o) => o.getWorldPosition(new THREE.Vector3());
+  // body-part groups for the jerk breakdown
+  const grp = {}; if (model) { const put = (o, g) => { if (o) grp[o.uuid] = g; };
+    [model.front.L, model.front.R].forEach((l) => { l.bones.forEach((o) => put(o, 'fleg')); l.tip.forEach((o) => put(o, 'fleg')); });
+    [model.hind.L, model.hind.R].forEach((l) => { l.bones.forEach((o) => put(o, 'hleg')); l.tip.forEach((o) => put(o, 'hleg')); });
+    [model.root, model.pelvis, ...model.spine].forEach((o) => put(o, 'spine')); [...model.neck, model.head].forEach((o) => put(o, 'head')); model.tail.forEach((o) => put(o, 'tail')); }
+  const gj = {}, gn = {}; let netPrev = null, netPrev2 = null, netA = null; const netJ = [];
+  let t = 0, lastEvent = -1, prev = null, prev2 = null, prevA = null;
+  const speeds = [], costs = [], accs = [], jolts = [], jerks = [], slides = [], events = [];
+  let checksum = 0, dump = [], stopSpeed = null, footPrev = null, turnStart = null, turnTime = null, stopStart = null, stopTime = null;
+  const yaw0 = () => Math.atan2(a.rootVel?.[0] ?? 0, a.rootVel?.[1] ?? 1);
+  while (t < seconds) {
+    const dt = (1 / hz) * (1 + 0.08 * (rnd() - 0.5)); // display jitter
+    t += dt;
+    let s = at(t), cmd;
+    if (s[1] === null) { // stress: random direction and gait every 0.3-0.6 s
+      if (t >= stress.next) { const d = rnd() * 360; stress = { move: dir(d), gait: ['walk', 'run', 'sprint'][Math.floor(rnd() * 3)], next: t + 0.3 + 0.3 * rnd() }; }
+      cmd = { move: stress.move, gait: stress.gait, action: null };
+    } else cmd = { move: s[1], gait: s[2], action: null };
+    if (s[0] !== lastEvent) { lastEvent = s[0]; if (s[3]) cmd.action = s[3]; if (s[0] === 7) turnStart = t; if (s[0] === 13) stopStart = t; }
+    const t0 = performance.now(); a.update(cmd, dt); const c = performance.now() - t0;
+    if (t > 0.5) costs.push(c);
+    if (q.get('debug') && t > 12.5 && t < 16) speeds.push([+t.toFixed(2), +a.speed.toFixed(3)]);
+    // responsiveness
+    if (turnStart !== null && turnTime === null && a.rootVel) { const y = Math.atan2(a.rootVel[0], a.rootVel[1]); if (Math.abs(Math.atan2(Math.sin(y - Math.PI / 2), Math.cos(y - Math.PI / 2))) < 0.15) turnTime = t - turnStart; }
+    if (stopStart !== null && stopSpeed === null) stopSpeed = a.speed;
+    if (stopStart !== null && stopTime === null && a.speed < 0.1 * stopSpeed) stopTime = t - stopStart;
+    // smoothness of the visible skeleton
+    if (bones.length) {
+      const cur = bones.map(P); for (const p of cur) checksum += p.x * 1.1 + p.y * 2.3 + p.z * 3.7;
+      if (q.get('dump')) { dump.push(cur.map((p) => [p.x, p.y, p.z])); window.BONES = bones.map((o) => o.name); }
+      if (prev && prev2) {
+        let sa = 0; const A = cur.map((p, i) => p.clone().sub(prev[i]).multiplyScalar(2 / (dt * (dt + prev.dt))).sub(prev[i].clone().sub(prev2[i]).multiplyScalar(2 / (prev.dt * (dt + prev.dt)))));
+        A.forEach((v) => { sa += v.length(); }); accs.push(sa / A.length);
+        if (prevA) { let mx = 0, mi = -1, sj = 0; A.forEach((v, i) => { const j = v.distanceTo(prevA[i]) / dt; sj += j; const g = grp[bones[i].uuid] || 'other'; gj[g] = (gj[g] || 0) + j; gn[g] = (gn[g] || 0) + 1; if (j > mx) { mx = j; mi = i; } }); jolts.push(mx); jerks.push(sj / A.length); if (q.get('debug')) events.push([+t.toFixed(3), +mx.toFixed(0), bones[mi].name, +dt.toFixed(4), a.acc !== undefined ? +(a.acc).toFixed(4) : 0]); }
+        prevA = A;
+      }
+      prev2 = prev; cur.dt = dt; prev = cur;
+      // the network's own joints as rendered (after paw planting and interpolation, before the rig)
+      const Wn = a.Wi; if (Wn) { const cw = Float32Array.from(Wn); if (netPrev && netPrev2) { const na = new Float32Array(cw.length); for (let i = 0; i < cw.length; i++) na[i] = (cw[i] - 2 * netPrev[i] + netPrev2[i]) / (dt * dt);
+        if (netA) { let sj = 0; for (let j = 0; j < cw.length / 3; j++) sj += Math.hypot(na[j * 3] - netA[j * 3], na[j * 3 + 1] - netA[j * 3 + 1], na[j * 3 + 2] - netA[j * 3 + 2]) / dt; netJ.push(sj / (cw.length / 3)); } netA = na; } netPrev2 = netPrev; netPrev = cw; }
+      // planted feet: horizontal speed of the toe tip while the contact weight is high (moving phases only)
+      const fp = feet.map(P), cw = a.pawC || a.contacts || [];
+      if (footPrev && a.speed > 0.2) fp.forEach((p, i) => { if (cw[i] > 0.9) slides.push(Math.hypot(p.x - footPrev[i].x, p.z - footPrev[i].z) / dt); });
+      footPrev = fp;
+    }
+  }
+  const pct = (arr, p) => { if (!arr.length) return NaN; const s = arr.slice().sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  const mean = (arr) => arr.reduce((x, y) => x + y, 0) / Math.max(1, arr.length);
+  const size = model ? model.hips : 1; // normalise by body size (hips height) so species compare
+  const res = { animal: key, hz, frames: costs.length, failures: a.failures || 0, simd: !!net.simd,
+    cost_ms: +mean(costs).toFixed(3), cost_p95: +pct(costs, 0.95).toFixed(3),
+    accel: +(mean(accs) / size).toFixed(3), jerk: +(mean(jerks) / size).toFixed(1), pops: +(pct(jolts, 0.999) / size).toFixed(1), slide: +(mean(slides) / size).toFixed(4),
+    turn_s: turnTime === null ? null : +turnTime.toFixed(2), stop_s: stopTime === null ? null : +stopTime.toFixed(2),
+    modelBytes: buf.byteLength, checksum: +checksum.toFixed(3), stepjerk: +(mean(stepJ) / size).toFixed(0), netjerk: +(mean(netJ) / size).toFixed(1), groups: Object.fromEntries(Object.keys(gj).map((g) => [g, +(gj[g] / gn[g] / size).toFixed(0)])), net_ms: +(split.net / costs.length).toFixed(3), rig_ms: +(split.rig / costs.length).toFixed(3), fx_ms: +(split.fx / costs.length).toFixed(3) };
+  if (q.get('debug')) res.speeds = speeds.filter((_, i) => i % 6 === 0);
+  if (q.get('debug')) res.events = events.sort((x, y) => y[1] - x[1]).slice(0, 40);
+  if (q.get('dump')) window.DUMP = dump;
+  window.RESULT = res; out.textContent = JSON.stringify(res);
+} catch (e) { window.RESULT = { error: String(e && e.stack || e) }; out.textContent = window.RESULT.error; }
+</script>
+</body>
+</html>

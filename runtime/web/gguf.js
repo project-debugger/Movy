@@ -1,4 +1,4 @@
-// GGUF reading for Movy's model file (models/aianimal.gguf): float16 tensors plus the network's JSON metadata.
+// GGUF reading for Movy's model files (models/*.gguf): float16 or int8 (+ float16 scale) tensors plus the network's JSON metadata.
 // GGUF is the ggml / llama.cpp container; llama.cpp cannot run this network, animalnet.js does.
 
 const SIZE = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
@@ -30,10 +30,14 @@ export function parseGGUF(buf) {
   return { kv, tensors, buf };
 }
 
-// the animal network: float16 tensors (optionally prefixed "animal.") + JSON metadata, in DogNet's layout
-export function readAnimalNet(buf) {
-  const g = parseGGUF(buf), meta = JSON.parse(g.kv['mann-quadruped.meta_json']);
-  meta.tensors = g.tensors.filter((t) => t.type === 1 && (t.name.startsWith('animal.') || !t.name.includes('.') || /^(gate|W|B|[xyg]_)/.test(t.name)))
-    .map((t) => ({ name: t.name.replace(/^animal\./, ''), shape: t.dims.slice().reverse(), offset: t.offset }));
+// a Movy network (quadruped 'mann-quadruped' or human 'mann-biped'): float16 / int8 tensors (optionally prefixed
+// "animal.") + JSON metadata, in DogNet's layout. int8 tensors (ggml type 24) come with a float16 "<name>.scale" tensor.
+const DTYPE = { 1: 'f16', 24: 'i8' };
+export function readMovyNet(buf) {
+  const g = parseGGUF(buf), arch = g.kv['general.architecture'] || 'mann-quadruped', meta = JSON.parse(g.kv[`${arch}.meta_json`]);
+  meta.arch = arch;
+  meta.tensors = g.tensors.filter((t) => DTYPE[t.type] && (t.name.startsWith('animal.') || !t.name.includes('.') || /^(gate|W|B|[xyg]_)/.test(t.name)))
+    .map((t) => ({ name: t.name.replace(/^animal\./, ''), shape: t.dims.slice().reverse(), offset: t.offset, dtype: DTYPE[t.type] }));
   return { meta, buffer: buf };
 }
+export const readAnimalNet = readMovyNet;

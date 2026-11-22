@@ -154,10 +154,25 @@ def build(clips, ix, swap, mirror: bool):
     return np.concatenate(X).astype(np.float32), np.concatenate(Y).astype(np.float32), np.concatenate(G).astype(np.float32), np.array(keep)
 
 
+def fake_quant(W: torch.Tensor, bits: int = 8) -> torch.Tensor:
+    """Symmetric per-(expert, output) quantisation of expert weights [K, in, out], straight-through gradient."""
+    qmax = 2 ** (bits - 1) - 1
+    s = W.detach().abs().amax(dim=1, keepdim=True).clamp_min(1e-8) / qmax
+    return W + (torch.round(W / s).clamp(-qmax, qmax) * s - W).detach()
+
+
+def quantize(W: np.ndarray, bits: int = 8):
+    """int8 codes [K, in, out] and float scales [K, out] (W ~= codes * scale[:, None, :])."""
+    qmax = 2 ** (bits - 1) - 1
+    s = np.maximum(np.abs(W).max(axis=1), 1e-8) / qmax
+    q = np.clip(np.round(W / s[:, None, :]), -qmax, qmax).astype(np.int8)
+    return q, s.astype(np.float32)
+
+
 class MANN(nn.Module):
     def __init__(self, gin, xin, yout, K=4, H=256, GH=64, drop=0.2):
         super().__init__()
-        self.K, self.drop = K, drop
+        self.K, self.drop, self.qbits = K, drop, 0
         self.gate = nn.Sequential(nn.Linear(gin, GH), nn.ELU(), nn.Linear(GH, GH), nn.ELU(), nn.Linear(GH, K))
         def w(i, o):
             return nn.Parameter(torch.randn(K, i, o) * math.sqrt(2.0 / (i + o)))
@@ -169,7 +184,8 @@ class MANN(nn.Module):
         h = nn.functional.dropout(x, self.drop, self.training)
         for li in range(3):
             # blending the weights == blending each expert's (linear) output
-            out = torch.einsum("bi,kio->bko", h, self.W[li]) + self.B[li][None]
+            W = fake_quant(self.W[li], self.qbits) if self.qbits else self.W[li]
+            out = torch.einsum("bi,kio->bko", h, W) + self.B[li][None]
             h = torch.einsum("bk,bko->bo", a, out)
             if li < 2:
                 h = nn.functional.dropout(nn.functional.elu(h), self.drop, self.training)
@@ -188,6 +204,10 @@ def main() -> int:
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--noise", type=float, default=0.0, help="std of Gaussian noise added to the (normalised) input pose and velocities: teaches the network to recover from its own small errors when it runs on its own output")
     ap.add_argument("--keep-best", action="store_true", help="export the epoch with the lowest validation loss")
+    ap.add_argument("--quant", choices=["none", "int8"], default="none", help="int8: expert weights stored as 8-bit codes with one scale per expert and output (4x smaller than float32, 2x smaller than float16)")
+    ap.add_argument("--qat-epochs", type=int, default=6, help="quantisation-aware fine-tuning epochs after the main schedule (with --quant int8)")
+    ap.add_argument("--lr", type=float, default=1.5e-3)
+    ap.add_argument("--foot-loss", type=float, default=0.0, help="weight of a contact loss: predicted paw velocity (m/s) squared, where the data says the paw is planted - less paw sliding")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.manual_seed(0); np.random.seed(0)
@@ -211,9 +231,10 @@ def main() -> int:
     model = MANN(G.shape[1], X.shape[1], Y.shape[1], K=a.experts, H=a.hidden)
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
     n = len(Xn); steps_per_epoch = math.ceil(n / a.batch)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=1.5e-3, total_steps=a.epochs * steps_per_epoch, pct_start=0.08)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.epochs * steps_per_epoch, pct_start=0.08)
     hist = []
     budget = a.minutes * 60
+    a.footf = foot_loss_fn(stats, len(names), [names.index(p) for p in PAWS], len(PAWS)) if a.foot_loss > 0 else None
     for ep in range(a.epochs):
         model.train(); perm = torch.randperm(n); tl = 0.0; te = time.time(); pose0 = len(OFFS) * TS
         for s in range(steps_per_epoch):
@@ -221,7 +242,9 @@ def main() -> int:
             xb = Xn[b]
             if a.noise > 0:
                 xb = xb.clone(); xb[:, pose0:] += a.noise * torch.randn_like(xb[:, pose0:])
-            loss = nn.functional.mse_loss(model(Gn[b], xb), Yn[b])
+            pred = model(Gn[b], xb); loss = nn.functional.mse_loss(pred, Yn[b])
+            if a.footf is not None:
+                loss = loss + a.foot_loss * a.footf(pred, Yn[b])
             opt.zero_grad(set_to_none=True); loss.backward(); opt.step(); sched.step(); tl += loss.item() * len(b)
         model.eval()
         with torch.no_grad():
@@ -234,8 +257,55 @@ def main() -> int:
             print("time budget reached", flush=True); break
     if a.keep_best:
         model.load_state_dict(best_state); print(f"exporting best epoch {min(hist, key=lambda h: h['val'])['epoch']}", flush=True)
+    if a.quant == "int8":
+        qat(model, a, Xn, Yn, Gn, Xvn, Yvn, Gvn, hist, t0)
     export(model, stats, names, clips[0][1], a, hist, len(X), len(Xv), sorted(val_names), standing_pose(X, ix))
     return 0
+
+
+def foot_loss_fn(stats, P: int, paw_ix: list, ncontacts: int):
+    """Contact consistency: where a paw is planted in the data (contact output = 1), its predicted velocity should be
+    zero. Returns f(pred_normalised, target_normalised) -> mean over planted paws of |v|^2 (m/s)^2."""
+    ym, ys = (torch.from_numpy(np.asarray(v, dtype=np.float32)) for v in stats["y"])
+    vi = torch.tensor([P * 3 + j * 3 + k for j in paw_ix for k in range(3)])
+    c0 = len(ym) - ncontacts
+    def f(pred, tgt):
+        v = (pred[:, vi] * ys[vi] + ym[vi]).view(len(pred), len(paw_ix), 3)
+        c = (tgt[:, c0:] * ys[c0:] + ym[c0:]).clamp(0, 1)
+        return (c * (v ** 2).sum(-1)).mean()
+    return f
+
+
+def val_loss(model, Xvn, Yvn, Gvn) -> float:
+    model.eval()
+    with torch.no_grad():
+        return float(np.mean([nn.functional.mse_loss(model(Gvn[i:i + 4096], Xvn[i:i + 4096]), Yvn[i:i + 4096]).item() for i in range(0, len(Xvn), 4096)]))
+
+
+def qat(model, a, Xn, Yn, Gn, Xvn, Yvn, Gvn, hist, t0, pose0=None):
+    """Quantisation-aware fine-tuning: the expert weights pass through int8 fake quantisation, so the network learns
+    around the rounding; a low, decaying learning rate keeps it close to the float solution."""
+    model.qbits = 8
+    print(f"int8 before fine-tuning: val {val_loss(model, Xvn, Yvn, Gvn):.4f}", flush=True)
+    if a.qat_epochs <= 0:
+        return
+    pose0 = len(OFFS) * TS if pose0 is None else pose0
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr * 0.05, weight_decay=1e-4)
+    n = len(Xn); spe = math.ceil(n / a.batch)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=a.qat_epochs * spe)
+    for ep in range(a.qat_epochs):
+        model.train(); perm = torch.randperm(n); tl = 0.0; te = time.time()
+        for s in range(spe):
+            b = perm[s * a.batch:(s + 1) * a.batch]; xb = Xn[b]
+            if a.noise > 0:
+                xb = xb.clone(); xb[:, pose0:] += a.noise * torch.randn_like(xb[:, pose0:])
+            pred = model(Gn[b], xb); loss = nn.functional.mse_loss(pred, Yn[b])
+            if getattr(a, "footf", None) is not None:
+                loss = loss + a.foot_loss * a.footf(pred, Yn[b])
+            opt.zero_grad(set_to_none=True); loss.backward(); opt.step(); sched.step(); tl += loss.item() * len(b)
+        vl = val_loss(model, Xvn, Yvn, Gvn)
+        hist.append({"epoch": len(hist) + 1, "train": tl / n, "val": vl, "seconds": time.time() - te, "int8": True})
+        print(f"int8 epoch {ep + 1}/{a.qat_epochs} train {tl / n:.4f} val {vl:.4f} ({time.time() - te:.0f} s, total {(time.time() - t0) / 60:.1f} min)", flush=True)
 
 
 def standing_pose(X: np.ndarray, ix: dict) -> list:
@@ -254,24 +324,32 @@ def standing_pose(X: np.ndarray, ix: dict) -> list:
 def export(model, stats, names, bvh, a, hist, ntrain, nval, val_names, start_pose=None):
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     parts, meta_t, off = [], [], 0
-    def add(name, arr):
+    def add(name, arr, dtype="f16"):
         nonlocal off
-        arr = np.ascontiguousarray(arr, dtype=np.float32)
-        parts.append(arr.astype(np.float16).tobytes()); meta_t.append({"name": name, "shape": list(arr.shape), "offset": off}); off += arr.size * 2
-    sd = model.state_dict()
+        if dtype == "i8":
+            raw = np.ascontiguousarray(arr, dtype=np.int8).tobytes()
+        else:
+            raw = np.ascontiguousarray(arr, dtype=np.float32).astype(np.float16).tobytes()
+        pad = -off % 32; parts.append(b"\0" * pad); off += pad  # 32-byte aligned tensors
+        parts.append(raw); meta_t.append({"name": name, "shape": list(arr.shape), "offset": off, "dtype": dtype}); off += len(raw)
+    sd = model.state_dict(); q8 = getattr(a, "quant", "none") == "int8"
     for k, v in sd.items():
-        add(k, v.numpy())
+        if q8 and k.startswith("W."):
+            codes, scale = quantize(v.numpy()); add(k, codes, "i8"); add(k + ".scale", scale)
+        else:
+            add(k, v.numpy())
     for k in ("x", "y", "g"):
         add(f"{k}_mean", stats[k][0]); add(f"{k}_std", stats[k][1])
     (out / "dognet.bin").write_bytes(b"".join(parts))
     rest = (np.linalg.norm(bvh.offsets, axis=1) * 0.01).tolist()
-    meta = {"tensors": meta_t, "dtype": "float16", "experts": a.experts, "hidden": a.hidden, "fps": FPS, "offsets": OFFS, "future": FUT,
+    meta = {"tensors": meta_t, "dtype": "int8+float16" if q8 else "float16", "experts": a.experts, "hidden": a.hidden, "fps": FPS, "offsets": OFFS, "future": FUT,
             "labels": LABELS, "points": names, "parents": bvh.parents, "rest_lengths": rest, "paws": PAWS,
             "layout": {"x": "13 traj samples x (pos2, dir2, vel2, labels), then positions P x3, velocities P x3 (root frame)",
                        "y": "positions P x3, velocities P x3, root velocity x,z (m/s), yaw rate (rad/s), 6 future samples x (pos2, dir2, vel2), 4 contacts",
                        "g": "paw velocities 4x3, root velocity 2, trajectory velocity at +0.5 s and +1 s (2+2), labels now and +0.5 s"},
             "start_pose": start_pose,
-            "training": {"samples": ntrain, "val_samples": nval, "val_clips": val_names, "history": hist, "mirrored": True},
+            "training": {"samples": ntrain, "val_samples": nval, "val_clips": val_names, "history": hist, "mirrored": True,
+                         "args": {k: getattr(a, k) for k in ("epochs", "experts", "hidden", "batch", "noise", "lr", "quant", "qat_epochs", "foot_loss") if hasattr(a, k)}},
             "data": "MANN dog motion capture (Zhang, Starke, Komura, Saito, SIGGRAPH 2018), CC BY-NC 4.0",
             "license": "Weights derived from CC BY-NC 4.0 data: non-commercial use only, attribute the dataset authors"}
     (out / "dognet.json").write_text(json.dumps(meta))

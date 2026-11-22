@@ -46,10 +46,18 @@ function simdKernel(net) {
 // few tenths of a second) otherwise fed the network states it never saw and its pose/trajectory feedback diverged.
 const Z_MAX = 8, clampZ = (z) => (z > Z_MAX ? Z_MAX : z < -Z_MAX ? -Z_MAX : z);
 
+// int8 codes -> float32 with one scale per (expert, output): W[k][i][o] = q * scale[k][o]
+function dequant(buf, t, scale) {
+  const [K, I, O] = t.shape, q = new Int8Array(buf, t.offset, K * I * O), out = new Float32Array(K * I * O);
+  for (let k = 0; k < K; k++) for (let i = 0; i < I; i++) { const r = (k * I + i) * O, s = k * O; for (let o = 0; o < O; o++) out[r + o] = q[r + o] * scale[s + o]; }
+  return out;
+}
+
 export class DogNet {
   constructor(meta, buffer) {
     this.meta = meta; const T = {};
-    for (const t of meta.tensors) T[t.name] = { data: half2float(buffer, t.offset, t.shape.reduce((a, b) => a * b, 1)), shape: t.shape };
+    for (const t of meta.tensors) if (t.dtype !== 'i8') T[t.name] = { data: half2float(buffer, t.offset, t.shape.reduce((a, b) => a * b, 1)), shape: t.shape };
+    for (const t of meta.tensors) if (t.dtype === 'i8') T[t.name] = { data: dequant(buffer, t, T[`${t.name}.scale`].data), shape: t.shape };
     this.T = T; this.K = meta.experts; this.H = meta.hidden;
     this.gate = [['gate.0.weight', 'gate.0.bias'], ['gate.2.weight', 'gate.2.bias'], ['gate.4.weight', 'gate.4.bias']].map(([w, b]) => ({ w: T[w].data, b: T[b].data, o: T[w].shape[0], i: T[w].shape[1] }));
     this.layers = [0, 1, 2].map((l) => ({ W: T[`W.${l}`].data, B: T[`B.${l}`].data, i: T[`W.${l}`].shape[1], o: T[`W.${l}`].shape[2] }));
@@ -196,11 +204,11 @@ export class NeuralAnimal {
     this.nL = m.labels.length;
     this.hist = []; for (let k = 0; k < 61; k++) this.hist.push({ x, z, yaw, vx: 0, vz: 0, lab: new Array(this.nL).fill(0) });
     this.future = m.future.map((o) => ({ x: x + Math.sin(yaw) * 0, z, dx: Math.sin(yaw), dz: Math.cos(yaw), vx: 0, vz: 0 }));
-    this.contacts = [1, 1, 1, 1]; this.pawC = this.contacts; this.acc = 0; this.lie = 0; this.jumpAt = -10; this.clock = 0;
+    this.contacts = [1, 1, 1, 1]; this.pawC = this.contacts; this.pawS = [1, 1, 1, 1]; this.prevPawS = [1, 1, 1, 1]; this.pawW = [1, 1, 1, 1]; this.acc = 0; this.lie = 0; this.jumpAt = -10; this.clock = 0;
     this.poseHist = []; this.contactHist = []; // bounding gait: the right legs replay the left legs a few steps later
     this.ground = 0; this.speed = 0;
     this.locks = [0, 1, 2, 3].map(() => ({ on: false, p: null, w: 0, off: [0, 0, 0] }));
-    this.world = this.toWorldPose(); this.prevWorld = this.world;
+    this.world = this.toWorldPose(); this.prevWorld = this.world; this.prev2World = this.world;
     this.tailPts = null; this.mode = 'stand'; this.action = null;
   }
   teleport(x, z, yaw) { this.reset(x / this.scale, z / this.scale, yaw); }
@@ -223,10 +231,22 @@ export class NeuralAnimal {
     this.cmd = cmd;
     this.acc += dt * this.timeScale;
     const step = 1 / 60; let n = 0;
-    while (this.acc >= step && n < 4) { this.prevWorld = this.world; this.step(step); this.acc -= step; n++; }
+    while (this.acc >= step && n < 4) {
+      this.prev2World = this.prevWorld; this.prevWorld = this.world; this.prevPawS = this.pawS.slice();
+      this.step(step); this.acc -= step; n++;
+    }
     if (n === 4) this.acc = 0;
     const f = clamp(this.acc / step, 0, 1);
+    for (let k = 0; k < 4; k++) this.pawW[k] = lerp(this.prevPawS[k], this.pawS[k], f);
     this.render(this.prevWorld, this.world, f, dt);
+  }
+  // pose between the last two network steps: cubic Hermite with backward-difference tangents, so joint velocities are
+  // continuous across steps (linear blending made every 60 Hz step - ~34 Hz in real time for a horse - a small jolt)
+  interp(A, B, f, out) {
+    const C = this.prev2World || A, f2 = f * f, f3 = f2 * f;
+    const h00 = 2 * f3 - 3 * f2 + 1, h10 = f3 - 2 * f2 + f, h01 = 3 * f2 - 2 * f3, h11 = f3 - f2;
+    for (let i = 0; i < out.length; i++) { const a = A[i], b = B[i]; out[i] = h00 * a + h10 * (a - C[i]) + h01 * b + h11 * (b - a); }
+    return out;
   }
   desired() {
     const c = this.cmd || { move: [0, 0], gait: 'run' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1]));
@@ -322,6 +342,9 @@ export class NeuralAnimal {
       const ago = (n) => this.contactHist[Math.max(0, this.contactHist.length - 1 - n)];
       this.pawC = [this.contacts[0], ago(BOUND_LAG[0])[0], this.contacts[2], ago(BOUND_LAG[1])[2]];
     } else this.pawC = this.contacts;
+    // contact weight for the rig (paw flattening, sole height): the network's contacts can swing from swing to stance in
+    // one step; a short asymmetric filter (lands in ~25 ms, lifts in ~45 ms) keeps the paw's roll continuous
+    for (let k = 0; k < 4; k++) { const c = clamp(this.pawC[k], 0, 1), up = c > this.pawS[k]; this.pawS[k] += (c - this.pawS[k]) * (1 - Math.exp(-dt / (up ? 0.025 : 0.045))); }
     // pose: average of the predicted pose and the previous pose advanced by the predicted velocity
     const prevW = this.toWorldPoseRaw(this.pose, oldPos, oldYaw);
     for (let j = 0; j < P; j++) {
@@ -445,9 +468,9 @@ export class NeuralAnimal {
     if (sp.tusks) this.tusks = [0, 1].map(() => mesh(this.capsule, mat(sp.tusks, 0.4)));
   }
   render(A, B, f, dt) {
-    if (this.model) { const W = this.Wi; for (let i = 0; i < W.length; i++) W[i] = lerp(A[i], B[i], f); if (!globalThis.SOMA_ANIMAL_REST) { this.model.apply(W, this.ix, this.netRest, this.pawC, dt); this.model.body?.update(this.pawC || this.contacts, this.speed, dt); } return; }
-    const T = this.THREE, V = (x, y, z) => new T.Vector3(x, y, z), sp = this.sp;
-    const J = (n) => { const i = this.ix[n] * 3; return V(lerp(A[i], B[i], f), lerp(A[i + 1], B[i + 1], f), lerp(A[i + 2], B[i + 2], f)); };
+    if (this.model) { const W = this.interp(A, B, f, this.Wi); if (!globalThis.SOMA_ANIMAL_REST) { this.model.apply(W, this.ix, this.netRest, this.pawW, dt); this.model.body?.update(this.pawW, this.speed, dt); } return; }
+    const T = this.THREE, V = (x, y, z) => new T.Vector3(x, y, z), sp = this.sp, Wp = this.interp(A, B, f, this.Wp || (this.Wp = new Float32Array(A.length)));
+    const J = (n) => { const i = this.ix[n] * 3; return V(Wp[i], Wp[i + 1], Wp[i + 2]); };
     const limb = (o, a, b, r, flat = 1) => { const d = b.clone().sub(a), len = Math.max(1e-4, d.length()); o.position.copy(a).add(b).multiplyScalar(0.5); o.quaternion.setFromUnitVectors(V(0, 1, 0), d.multiplyScalar(1 / len)); o.scale.set(r, (len + 1.4 * r) / 3, r * flat); };
     const blob = (o, p, rx, ry, rz, dir, up) => { o.position.copy(p); o.scale.set(rx, ry, rz); const z = dir.clone().normalize(), x = up.clone().cross(z).normalize(), y = z.clone().cross(x); o.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z)); };
     const hips = J('Hips'), head = J('Head'), headEnd = J('HeadEnd');

@@ -23,7 +23,8 @@ const HEAD_LIMIT = { yaw: 40, up: 30, down: 50, roll: 10 }, NECK_LIMIT = { yaw: 
 // carriage: 'model' keeps the species' own neck/head carriage (moved by the network's neck motion, at most carriageLimit degrees),
 //   default is the dog's; headLift (degrees) raises the dog's neck and head for species that carry the head higher
 // style: speed (gait speed factor), cadence (step-rate factor on top of size), maxGait 'run' (no gallop), bound (paired legs: hopping),
-//   legReach (network legs longer than the model's: straighter legs), metaStiff (0-1: lower leg pulled toward the body's down axis)
+//   legReach (network legs longer than the model's: straighter legs), metaStiff (0-1: lower leg pulled toward the body's down axis),
+//   spineFlex (0-1: how much of the dog's back bend a stiffer-backed species keeps), scapula (0-1: shoulder-blade swing kept), tail ({ hz: [root, tip], damping, inertia }: follow-through)
 export const ANIMAL_MODELS = {
   dog: {
     name: 'Dog', file: 'dog.glb', hips: 0.40,
@@ -39,7 +40,7 @@ export const ANIMAL_MODELS = {
     },
   },
   wolf: {
-    name: 'Wolf', file: 'wolf.glb', hips: 0.72,
+    name: 'Wolf', file: 'wolf.glb', hips: 0.72, style: { tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Wolf', author: 'HiagoTadeu', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/9e7aceacef0f4486b605abdf1f62e4ac' },
     rig: {
       root: 'Root_01', pelvis: 'Spine_06_02', spine: ['Spine_05_03', 'Spine_04_04', 'Spine_03_05', 'Spine_02_06', 'Spine_01_07'],
@@ -52,7 +53,7 @@ export const ANIMAL_MODELS = {
     },
   },
   fox: {
-    name: 'Fox', file: 'fox.glb', hips: 0.36, style: { cadence: 1.08 },
+    name: 'Fox', file: 'fox.glb', hips: 0.36, style: { cadence: 1.08, tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Fox', author: 'alexanders823', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/4e37c303f8a241aaa2511bd9f3019273' },
     rig: {
       root: 'Fox__01', pelvis: 'Fox_ Pelvis_02', spine: ['Fox_ Spine_011', 'Fox_ Spine1_012'],
@@ -78,7 +79,7 @@ export const ANIMAL_MODELS = {
     },
   },
   horse: {
-    name: 'Horse', file: 'horse.glb', hips: 1.45, headLift: 25, style: { speed: 1.15, legReach: 1.08, metaStiff: 0.6 },
+    name: 'Horse', file: 'horse.glb', hips: 1.45, headLift: 25, style: { speed: 1.15, legReach: 1.08, metaStiff: 0.6, spineFlex: 0.45, scapula: 0.4, tail: { hz: [3.2, 1.5], damping: 0.5, inertia: 1.2 } },
     credit: { title: 'Horse', author: 'alainsorazu', license: 'CC BY-SA 4.0', url: 'https://sketchfab.com/3d-models/bef74ed402cc40e996eea028668d3c1c' },
     rig: {
       root: 'spine.001_69', pelvis: 'spine.001_69', spine: ['spine.002_68', 'spine.003_54', 'spine.004_52', 'spine.005_51', 'spine.006_35'],
@@ -90,7 +91,7 @@ export const ANIMAL_MODELS = {
     },
   },
   bear: {
-    name: 'Brown bear', file: 'bear.glb', hips: 0.95, style: { speed: 0.85, cadence: 0.92, legReach: 1.05 },
+    name: 'Brown bear', file: 'bear.glb', hips: 0.95, style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.7 },
     credit: { title: 'Bear', author: 'Nyilonelycompany', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27' },
     rig: {
       root: 'spine.004_02', pelvis: 'spine.004_02', spine: ['spine.005_04', 'spine.006_05', 'spine.007_06', 'spine.008_07'],
@@ -102,7 +103,7 @@ export const ANIMAL_MODELS = {
     },
   },
   elephant: {
-    name: 'Elephant', file: 'elephant.glb', hips: 2.3, style: { maxGait: 'run', speed: 0.8, cadence: 0.9, legReach: 1.1 },
+    name: 'Elephant', file: 'elephant.glb', hips: 2.3, style: { maxGait: 'run', speed: 0.8, cadence: 0.9, legReach: 1.1, spineFlex: 0.4, scapula: 0.4, tail: { hz: [2.6, 1.6], damping: 0.45 } },
     credit: { title: 'walking elephant', author: 'syaharanichan', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/2705e7483341479e8015d996cd766611' },
     rig: {
       root: 'Bone_Armature.001', pelvis: 'Bone.023_Armature.001', spine: ['Bone.020_Armature.001', 'Bone.019_Armature.001', 'Bone.018_Armature.001'],
@@ -346,7 +347,7 @@ export class AnimalModel {
     let lowest = Infinity; gltf.scene.traverse((o) => { if (o.isSkinnedMesh) { o.computeBoundingBox(); lowest = Math.min(lowest, o.boundingBox.clone().applyMatrix4(o.matrixWorld).min.y); } });
     const tipY = Math.min(...[this.front.L, this.front.R, this.hind.L, this.hind.R].map((l) => l.tip0.y));
     this.pawR = Math.max(0, Math.min(0.06 * cfg.hips, tipY - (Number.isFinite(lowest) ? lowest : tipY)));
-    this.tmp = { q: new T.Quaternion(), q2: new T.Quaternion(), m: new T.Matrix4(), m2: new T.Matrix4(), v: new T.Vector3(), v2: new T.Vector3() };
+    this.tmp = { q: new T.Quaternion(), q2: new T.Quaternion(), m: new T.Matrix4(), m2: new T.Matrix4(), v: new T.Vector3(), v2: new T.Vector3(), dv: new T.Vector3(), ds: new T.Vector3() };
     this.body = new AnimalBodyFX(T, gltf.scene, this);
     // soles: how far below each toe-tip joint the paw's skin reaches in the flat reference pose (so a planted paw's
     // sole, not its tip joint, meets the ground)
@@ -380,7 +381,20 @@ export class AnimalModel {
     return out.setFromRotationMatrix(F1.multiply(F0.transpose()));
   }
   isAncestor(a, b) { for (let x = b.parent; x; x = x.parent) if (x === a) return true; return false; }
-  setWorldQ(o, q) { const pq = this.tmp.q2; o.parent.getWorldQuaternion(pq); o.quaternion.copy(pq.invert().multiply(q)); o.updateWorldMatrix(false, false); }
+  // World transforms are kept fresh by hand (parents before children), so reads need not walk up the hierarchy:
+  // Object3D.getWorldPosition / getWorldQuaternion recompute every ancestor's matrix on each call.
+  wp(o, out) { return out.setFromMatrixPosition(o.matrixWorld); }
+  wq(o, out) { o.matrixWorld.decompose(this.tmp.dv, out, this.tmp.ds); return out; }
+  // o's world rotation set to q; o's parent must be fresh (its matrixWorld current)
+  setWorldQ(o, q) { const pq = this.wq(o.parent, this.tmp.q2); o.quaternion.copy(pq.invert().multiply(q)); o.updateWorldMatrix(false, false); }
+  // undriven bones between a driven bone and the driven bone above it (e.g. a wolf's shoulder blade): refreshed before
+  // the driven bone below them is set, since their parent moved this frame
+  gapOf(o) {
+    if (!this.gaps) this.gaps = new Map();
+    let g = this.gaps.get(o);
+    if (!g) { g = []; for (let x = o.parent; x && !this.restQ.has(x) && x !== this.group; x = x.parent) g.unshift(x); if (g.length && !this.driven.some((d) => this.isAncestor(d, o))) g = []; this.gaps.set(o, g); }
+    return g;
+  }
   // W: network joint positions (world, model proportions), ix: name -> index, rest: { pelvis frame and tail direction at rest }
   apply(W, ix, rest, contacts, dt = 1 / 60) {
     const T = this.T, V = (n) => { const i = ix[n] * 3; return new T.Vector3(W[i], W[i + 1], W[i + 2]); };
@@ -389,6 +403,10 @@ export class AnimalModel {
     const R = new Map(), rot = (a0, l0, a1, l1) => this.align(a0, l0, a1, l1, new T.Quaternion());
     const Rp = rot(this.spine1.clone().sub(this.restP.get(this.pelvis)), this.hindL0, sp1.clone().sub(hips), hindL);
     const Rc = rot(this.restP.get(this.neck[0]).clone().sub(this.spine1), this.frontL0, neck.clone().sub(sp1), frontL);
+    // stiff-backed species (horse, elephant, bear) bend less than the dog the motion comes from: pelvis and chest turn
+    // toward their average, which keeps the body's overall attitude (the leg IK absorbs the difference)
+    const flex = this.cfg.style?.spineFlex ?? 1;
+    if (flex !== 1) { const Rm = Rp.clone().slerp(Rc, 0.5); Rp.copy(Rm.clone().slerp(Rp, flex)); Rc.copy(Rm.slerp(Rc, flex)); }
     R.set(this.root, Rp); R.set(this.pelvis, Rp);
     this.spine.forEach((o, i) => { const u = this.spineU[i]; R.set(o, Rp.clone().slerp(Rc, u * u * (3 - 2 * u))); });
     if (this.cfg.carriage !== 'model' || !rest) { // neck and head along the network's (dog's) carriage
@@ -412,7 +430,8 @@ export class AnimalModel {
       const Pn = fr(sp1.clone().sub(hips), hindL), d1 = V('Tail1End').sub(V('Tail')).normalize();
       const dl = d1.clone().applyMatrix4(Pn.clone().transpose()), delta = new T.Quaternion().setFromUnitVectors(rest.tailLocal, dl);
       const qPn = new T.Quaternion().setFromRotationMatrix(Pn), Rt = qPn.clone().multiply(delta).multiply(qPn.clone().invert()).multiply(Rp);
-      this.tail.forEach((o, i) => R.set(o, Rp.clone().slerp(Rt, (i + 1) / this.tail.length)));
+      const tgt = this.tail.map((o, i) => Rp.clone().slerp(Rt, (i + 1) / this.tail.length));
+      this.tailSpring(tgt, hips, dt).forEach((q, i) => R.set(this.tail[i], q));
     }
     // limbs: each bone along its network segment
     const limbs = [['front', 'L', 'Left'], ['front', 'R', 'Right'], ['hind', 'L', 'Left'], ['hind', 'R', 'Right']];
@@ -424,7 +443,10 @@ export class AnimalModel {
         const o = bones[k]; if (!o) continue;
         let nx = k + 1; while (nx < 4 && !bones[nx]) nx++;
         const restTo = nx < 4 ? P(bones[nx]) : l.tip0, netFrom = pts[k] ?? pts[k + 1], netTo = pts[nx] ?? pts[4];
-        R.set(o, rot(restTo.clone().sub(P(o)), left0, V(netTo).sub(V(netFrom)), left));
+        const Rb = rot(restTo.clone().sub(P(o)), left0, V(netTo).sub(V(netFrom)), left);
+        // shoulder blade: species with a stiffer withers (horse, elephant) swing it less than the dog does
+        if (kind === 'front' && k === 0 && this.cfg.style?.scapula !== undefined) Rb.copy(Rc.clone().slerp(Rb, this.cfg.style.scapula));
+        R.set(o, Rb);
       }
     }
     // world rotations (parents first), then the root's translation so that the pelvis lands on the network's hips
@@ -433,10 +455,14 @@ export class AnimalModel {
     const Rn0 = R.get(this.neck[0]), Rh0 = R.get(this.head);
     if (Rn0) { const Rn1 = this.limitLook(Rn0, Rc, NECK_LIMIT, 'neck', dt); this.neck.forEach((o) => R.set(o, Rn1)); }
     if (Rh0) R.set(this.head, this.limitLook(Rh0, Rc, HEAD_LIMIT, 'head', dt));
-    for (const o of this.driven) { const q = R.get(o); if (q) this.setWorldQ(o, q.clone().multiply(this.restQ.get(o))); }
+    for (const o of this.driven) {
+      const q = R.get(o); if (!q) continue;
+      for (const g of this.gapOf(o)) g.updateWorldMatrix(false, false);
+      this.setWorldQ(o, q.clone().multiply(this.restQ.get(o)));
+    }
     this.limitTwist(this.head, HEAD_ROLL_MAX, null, this.nose0.clone().sub(this.restP.get(this.head)));
-    const hipNet = V('LeftUpLeg').add(V('RightUpLeg')).multiplyScalar(0.5), hipModel = this.hind.L.bones[0].getWorldPosition(new T.Vector3()).add(this.hind.R.bones[0].getWorldPosition(new T.Vector3())).multiplyScalar(0.5);
-    const rootTo = this.root.getWorldPosition(new T.Vector3()).add(hipNet.sub(hipModel)); rootTo.y -= this.drop; // legs that cannot reach the ground lower the body
+    const hipNet = V('LeftUpLeg').add(V('RightUpLeg')).multiplyScalar(0.5), hipModel = this.wp(this.hind.L.bones[0], new T.Vector3()).add(this.wp(this.hind.R.bones[0], new T.Vector3())).multiplyScalar(0.5);
+    const rootTo = this.wp(this.root, new T.Vector3()).add(hipNet.sub(hipModel)); rootTo.y -= this.drop; // legs that cannot reach the ground lower the body
     this.root.position.copy(this.root.parent.worldToLocal(rootTo)); this.root.updateMatrixWorld(true);
     // Paws: a planted paw stands flat in its bind orientation, turned to the body's heading; a lifted paw flexes as the
     // network's does (wrist -> toe tip direction), at most PAW_FLEX from flat and without twist. The two-bone IK then
@@ -463,8 +489,8 @@ export class AnimalModel {
         Qpaw = Qswing.clone().slerp(Qplant, w * (kind === 'front' ? 1 : HIND_PLANT));
         target = tipT.clone().sub(restOff.clone().applyQuaternion(restQ.clone().invert()).applyQuaternion(Qpaw));
       }
-      const A = u.getWorldPosition(new T.Vector3()), Kn = m.getWorldPosition(new T.Vector3());
-      const C = e ? e.getWorldPosition(new T.Vector3()) : this.tipNow(l, m);
+      const A = this.wp(u, new T.Vector3()), Kn = this.wp(m, new T.Vector3());
+      const C = e ? this.wp(e, new T.Vector3()) : this.tipNow(l, m);
       this.twoBone(u, m, A, Kn, C, target);
       if (Qpaw) this.setWorldQ(e, Qpaw);
       if (w > 0.5) { const l1 = Kn.distanceTo(A), l2 = C.distanceTo(Kn), d = target.distanceTo(A) - 0.98 * (l1 + l2); need = Math.max(need, d); slack = Math.min(slack, -d); }
@@ -473,7 +499,8 @@ export class AnimalModel {
       this.limitTwist(u, TWIST_MAX, m); this.limitTwist(m, TWIST_MAX, e || null);
       // planted paw: toes back at their standing angle (the paw presses flat instead of pivoting as one block)
       if (l.toe && w > 0) {
-        const t = l.toe, tq = t.getWorldQuaternion(new T.Quaternion()), tp = t.getWorldPosition(new T.Vector3());
+        const t = l.toe; for (const x of [u, m, e, t]) x?.updateWorldMatrix(false, false); // the twist limits may have turned u or m since
+        const tq = this.wq(t, new T.Quaternion()), tp = this.wp(t, new T.Vector3());
         const cur = l.tip0.clone().sub(l.toeP0).applyQuaternion(l.toeQ0.clone().invert()).applyQuaternion(tq).normalize();
         const h = new T.Vector3(cur.x, 0, cur.z); if (h.lengthSq() < 1e-6) continue; h.normalize();
         const want = h.multiplyScalar(Math.cos(l.toeElev0)).add(new T.Vector3(0, Math.sin(l.toeElev0), 0));
@@ -486,17 +513,57 @@ export class AnimalModel {
     const dropT = Math.max(0, Math.min(0.12 * this.hips, this.drop + (need > 0 ? need : Number.isFinite(slack) ? -slack : -this.drop)));
     this.drop += (dropT - this.drop) * Math.min(1, dt / 0.15);
     // real sole height of each planted paw (its lowest skin points): integrate it out of the paw's target
+    // (each bone's skinning matrix is built once per paw, not once per vertex: 2 matrix products per bone instead of ~200)
+    const skin = this.skinCache || (this.skinCache = new Map()), v = this.tmp.v, out = this.tmp.v2; this.skinPool ||= [];
     for (const [l, li, w] of planted) {
       if (!l.soleV.length) continue;
       l.under.updateMatrixWorld(true);
-      let lo = Infinity; const v = new this.T.Vector3();
+      let lo = Infinity; skin.clear();
       for (const sv of l.soleV) {
-        const out = new this.T.Vector3(), bones = sv.o.skeleton.bones, inv = sv.o.skeleton.boneInverses;
-        for (let k = 0; k < 4; k++) { if (sv.w[k] <= 0) continue; this.skinM.multiplyMatrices(bones[sv.b[k]].matrixWorld, inv[sv.b[k]]).multiply(sv.o.bindMatrix); out.addScaledVector(v.copy(sv.v).applyMatrix4(this.skinM), sv.w[k]); }
+        const bones = sv.o.skeleton.bones, inv = sv.o.skeleton.boneInverses; out.set(0, 0, 0);
+        for (let k = 0; k < 4; k++) {
+          if (sv.w[k] <= 0) continue;
+          const key = sv.o.id * 4096 + sv.b[k]; let M = skin.get(key);
+          if (!M) { M = (this.skinPool[skin.size] ||= new this.T.Matrix4()).multiplyMatrices(bones[sv.b[k]].matrixWorld, inv[sv.b[k]]).multiply(sv.o.bindMatrix); skin.set(key, M); }
+          out.addScaledVector(v.copy(sv.v).applyMatrix4(M), sv.w[k]);
+        }
         if (out.y < lo) lo = out.y;
       }
       this.soleCorr[li] = Math.max(-0.15 * this.hips, Math.min(0.15 * this.hips, this.soleCorr[li] - lo * w * Math.min(1, dt / 0.08)));
     }
+  }
+  // Tail follow-through: every tail bone's rotation (world, from rest) chases its animated target on an underdamped
+  // spring, stiff at the root and loose at the tip, so the tail lags turns, whips and settles; the body's acceleration
+  // (from the hips) pushes it the other way, so it bobs with the stride. style.tail: { hz: [root, tip], damping, inertia }.
+  tailSpring(targets, hips, dt) {
+    const T = this.T, n = targets.length, cfg = { hz: [7, 2.6], damping: 0.42, inertia: 1, ...(this.cfg.style?.tail || {}) };
+    const st = this.tailSt || (this.tailSt = { q: targets.map((q) => q.clone()), w: targets.map(() => new T.Vector3()), dir: this.tail.map((o, i) => {
+      const a = this.restP.get(o), b = i + 1 < n ? this.restP.get(this.tail[i + 1]) : null;
+      return b ? b.clone().sub(a).normalize() : (i ? a.clone().sub(this.restP.get(this.tail[i - 1])).normalize() : new T.Vector3(0, 0, -1));
+    }), hp: hips.clone(), hv: new T.Vector3(), acc: new T.Vector3(), e: new T.Quaternion(), d: new T.Vector3(), f: new T.Vector3(), dq: new T.Quaternion() });
+    if (!(dt > 0)) return st.q;
+    // body acceleration at the hips (smoothed, clamped): the tail feels its opposite
+    const v = hips.clone().sub(st.hp).multiplyScalar(1 / dt), a = v.clone().sub(st.hv).multiplyScalar(1 / dt);
+    st.hp.copy(hips); st.hv.copy(v);
+    const amax = 25 * this.hips; if (a.length() > amax) a.setLength(amax);
+    st.acc.lerp(a, 1 - Math.exp(-dt / 0.03));
+    if (v.length() > 20 * this.hips) { targets.forEach((q, i) => { st.q[i].copy(q); st.w[i].set(0, 0, 0); }); return st.q; } // teleported
+    const sub = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / sub;
+    for (let i = 0; i < n; i++) {
+      const u = n > 1 ? i / (n - 1) : 0, om = 2 * Math.PI * (cfg.hz[0] + (cfg.hz[1] - cfg.hz[0]) * u), q = st.q[i], w = st.w[i];
+      const kin = cfg.inertia * (0.6 + 0.8 * u) / Math.max(0.05, this.hips);
+      for (let k = 0; k < sub; k++) {
+        st.e.copy(targets[i]).multiply(st.dq.copy(q).invert()); if (st.e.w < 0) st.e.set(-st.e.x, -st.e.y, -st.e.z, -st.e.w);
+        const sn = Math.hypot(st.e.x, st.e.y, st.e.z), ang = 2 * Math.atan2(sn, st.e.w);
+        st.d.set(st.e.x, st.e.y, st.e.z).multiplyScalar(sn > 1e-9 ? ang / sn : 2); // rotation error, axis * angle
+        st.f.copy(st.dir[i]).applyQuaternion(q).cross(st.acc).multiplyScalar(-kin);  // inertial push: d x (-a)
+        w.addScaledVector(st.d, om * om * h).addScaledVector(w, -2 * cfg.damping * om * h).addScaledVector(st.f, h);
+        if (w.length() > 40) w.setLength(40);
+        const wl = w.length(); if (wl > 1e-9) { st.dq.setFromAxisAngle(st.d.copy(w).multiplyScalar(1 / wl), wl * h); q.premultiply(st.dq).normalize(); }
+      }
+      if (q.angleTo(targets[i]) > 1.1) q.copy(targets[i].clone().slerp(q, 1.1 / q.angleTo(targets[i]))); // never far from the pose
+    }
+    return st.q;
   }
   // rotation Rw (world, from rest) of the neck or head limited relative to the chest rotation Rc: yaw, pitch (positive =
   // nose down) and roll in the upright rest frame, then smoothed toward the limited target
@@ -530,14 +597,15 @@ export class AnimalModel {
     const tw = new T.Quaternion(axis.x * pr, axis.y * pr, axis.z * pr, D.w).normalize(); if (tw.w < 0) tw.set(-tw.x, -tw.y, -tw.z, -tw.w);
     const ang = 2 * Math.acos(Math.min(1, tw.w)); if (ang <= max) return;
     const swing = D.clone().multiply(tw.clone().invert()), keep = tw.clone().slerp(new T.Quaternion(), 1 - max / ang);
-    const kids = child && child.parent === o ? [[child, child.getWorldQuaternion(new T.Quaternion())]] : []; // only the IK-placed child stays put; helper and face bones follow
+    if (child && child.parent === o) child.updateWorldMatrix(false, false); // o may have turned since the child was set
+    const kids = child && child.parent === o ? [[child, this.wq(child, new T.Quaternion())]] : []; // only the IK-placed child stays put; helper and face bones follow
     o.quaternion.copy(r.q.clone().multiply(swing).multiply(keep)); o.updateWorldMatrix(false, false);
     for (const [x, q] of kids) this.setWorldQ(x, q);
   }
   // current toe tip, carried rigidly by bone o from its rest pose
   tipNow(l, o) {
-    const T = this.T, wq = o.getWorldQuaternion(new T.Quaternion()), rq = this.restQ.get(o).clone().invert();
-    return l.tip0.clone().sub(this.restP.get(o)).applyQuaternion(rq).applyQuaternion(wq).add(o.getWorldPosition(new T.Vector3()));
+    const T = this.T, wq = this.wq(o, new T.Quaternion()), rq = this.restQ.get(o).clone().invert();
+    return l.tip0.clone().sub(this.restP.get(o)).applyQuaternion(rq).applyQuaternion(wq).add(this.wp(o, new T.Vector3()));
   }
   twoBone(u, m, A, Kn, C, target) {
     const T = this.T, l1 = Kn.distanceTo(A), l2 = C.distanceTo(Kn), d = target.clone().sub(A);
@@ -546,10 +614,11 @@ export class AnimalModel {
     const pole = Kn.clone().sub(A), pp = pole.addScaledVector(dn, -pole.dot(dn)); if (pp.lengthSq() < 1e-10) return;
     const K2 = A.clone().addScaledVector(dn, a).addScaledVector(pp.normalize(), h);
     const q1 = new T.Quaternion().setFromUnitVectors(Kn.clone().sub(A).normalize(), K2.clone().sub(A).normalize());
-    this.setWorldQ(u, q1.multiply(u.getWorldQuaternion(new T.Quaternion())));
-    const Kw = m.getWorldPosition(new T.Vector3()), Cw = C.clone().sub(A).applyQuaternion(new T.Quaternion().setFromUnitVectors(Kn.clone().sub(A).normalize(), K2.clone().sub(A).normalize())).add(A);
+    this.setWorldQ(u, q1.multiply(this.wq(u, new T.Quaternion())));
+    m.updateWorldMatrix(false, false);
+    const Kw = this.wp(m, new T.Vector3()), Cw = C.clone().sub(A).applyQuaternion(new T.Quaternion().setFromUnitVectors(Kn.clone().sub(A).normalize(), K2.clone().sub(A).normalize())).add(A);
     const q2 = new T.Quaternion().setFromUnitVectors(Cw.sub(Kw).normalize(), A.clone().addScaledVector(dn, dist).sub(Kw).normalize());
-    this.setWorldQ(m, q2.multiply(m.getWorldQuaternion(new T.Quaternion())));
+    this.setWorldQ(m, q2.multiply(this.wq(m, new T.Quaternion())));
   }
   // snout tip of rigs without a nose bone: the frontmost rest vertex that mostly follows the head
   autoNose(scene, head, fwd) {

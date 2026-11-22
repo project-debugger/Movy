@@ -1,5 +1,6 @@
 Movy
-Code: Apache License 2.0 (LICENSE). Model weights: CC BY-NC 4.0 (MODEL_LICENSE).
+Code: Apache License 2.0 (LICENSE). Model weights (MODEL_LICENSE): animals (models/aianimal.gguf) CC BY-NC 4.0,
+humans (models/aihuman.gguf) CC BY 4.0.
 
 ---------------------------------------------------------------------------------------------------
 Training data (the model weights are derived from it)
@@ -10,8 +11,16 @@ Training data (the model weights are derived from it)
   Licence: CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/)
   Not redistributed here. training/dogdata.py names the download.
 
-The network design follows the same paper (gating network blending expert MLPs). The implementation
-in this repository (training/train_mann.py, runtime/web/animalnet.js) is original.
+  Human motion capture (models/aihuman.gguf), from "100STYLE": the Neutral and Rushed styles
+  Ian Mason, Sebastian Starke, Taku Komura. "Real-Time Style Modelling of Human Locomotion via Feature-Wise
+  Transformations and Local Motion Phases". I3D 2022.
+  https://zenodo.org/records/8127870
+  Licence: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  Not redistributed here. training/humandata.py names the download.
+
+The network design follows the MANN paper (gating network blending expert MLPs). The implementation
+in this repository (training/train_mann.py, training/train_human.py, runtime/web/animalnet.js,
+runtime/web/humannet.js) is original.
 
 ---------------------------------------------------------------------------------------------------
 Animal models (assets/models/), from Sketchfab via the Objaverse mirror on Hugging Face, re-packed

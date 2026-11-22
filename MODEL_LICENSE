@@ -1,7 +1,9 @@
-Movy model weights (models/aianimal.gguf)
+Movy model weights (models/)
 
-The model weights in models/ are licensed under the Creative Commons Attribution-NonCommercial 4.0
-International licence (CC BY-NC 4.0):
+There are two models, under two different licences, because they are trained on different motion capture.
+
+---------------------------------------------------------------------------------------------------
+models/aianimal.gguf (animals): Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)
 
     https://creativecommons.org/licenses/by-nc/4.0/
     Full legal text: https://creativecommons.org/licenses/by-nc/4.0/legalcode
@@ -18,8 +20,25 @@ which its authors distribute under CC BY-NC 4.0. The weights carry the same term
   - NonCommercial: you may not use the weights, or anything derived from them, primarily for commercial
     advantage or monetary compensation.
 
-The source code in this repository (runtime/, training/, index.html) is licensed separately under the
-Apache License 2.0 (see LICENSE). The code is free to use commercially; to ship a commercial product,
-retrain it with training/train_mann.py on motion data whose licence allows commercial use.
+---------------------------------------------------------------------------------------------------
+models/aihuman.gguf (humans): Creative Commons Attribution 4.0 (CC BY 4.0)
+
+    https://creativecommons.org/licenses/by/4.0/
+    Full legal text: https://creativecommons.org/licenses/by/4.0/legalcode
+
+Why: the weights were trained on the 100STYLE motion capture (styles Neutral and Rushed) released with
+
+    Ian Mason, Sebastian Starke, Taku Komura. "Real-Time Style Modelling of Human Locomotion via
+    Feature-Wise Transformations and Local Motion Phases." Proceedings of the ACM on Computer Graphics and
+    Interactive Techniques 5(1) (I3D 2022).
+    Data: https://zenodo.org/records/8127870
+
+which its authors distribute under CC BY 4.0. The human weights may be used commercially, with attribution:
+credit the dataset authors above (and this project) when you use or share them.
+
+---------------------------------------------------------------------------------------------------
+The source code in this repository (runtime/, training/, tools/, index.html) is licensed separately under the
+Apache License 2.0 (see LICENSE). The code is free to use commercially; to ship a commercial product with animals,
+retrain the animal network with training/train_mann.py on motion data whose licence allows commercial use.
 
 The animal models in assets/models/ have their own licences, listed in NOTICE.
