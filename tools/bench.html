@@ -19,6 +19,7 @@ import * as THREE from 'three';
 const q = new URLSearchParams(location.search);
 const rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/aianimal.gguf', key = q.get('animal') || 'dog';
 const hz = +(q.get('hz') || 60), seconds = +(q.get('t') || 40);
+if (q.get('maxlag')) globalThis.MOVY_MAXLAG = +q.get('maxlag');
 const fetchBuffer = async (p) => { const r = await fetch(p.startsWith('..') || p.startsWith('/') ? p : '../' + p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.arrayBuffer(); };
 const { readAnimalNet } = await import(`${rt}/gguf.js`);
 const { DogNet, NeuralAnimal } = await import(`${rt}/animalnet.js`);
@@ -62,7 +63,7 @@ try {
   const gj = {}, gn = {}; let netPrev = null, netPrev2 = null, netA = null; const netJ = [];
   let t = 0, lastEvent = -1, prev = null, prev2 = null, prevA = null;
   const speeds = [], costs = [], accs = [], jolts = [], jerks = [], slides = [], events = [];
-  let checksum = 0, dump = [], stopSpeed = null, footPrev = null, turnStart = null, turnTime = null, stopStart = null, stopTime = null;
+  let checksum = 0, dump = [], netSlides = [], netPawPrev = null, stopSpeed = null, footPrev = null, turnStart = null, turnTime = null, stopStart = null, stopTime = null;
   const yaw0 = () => Math.atan2(a.rootVel?.[0] ?? 0, a.rootVel?.[1] ?? 1);
   while (t < seconds) {
     const dt = (1 / hz) * (1 + 0.08 * (rnd() - 0.5)); // display jitter
@@ -98,6 +99,10 @@ try {
       const fp = feet.map(P), cw = a.pawC || a.contacts || [];
       if (footPrev && a.speed > 0.2) fp.forEach((p, i) => { if (cw[i] > 0.9) slides.push(Math.hypot(p.x - footPrev[i].x, p.z - footPrev[i].z) / dt); });
       footPrev = fp;
+      // the same for the network's own paw tips (after paw planting, before the rig)
+      const Wn2 = a.Wi, pi = ['LeftHandEnd', 'RightHandEnd', 'LeftFootEnd', 'RightFootEnd'].map((n) => a.ix[n]);
+      if (Wn2 && netPawPrev && a.speed > 0.2) pi.forEach((j, i) => { if (cw[i] > 0.9) netSlides.push(Math.hypot(Wn2[j * 3] - netPawPrev[i][0], Wn2[j * 3 + 2] - netPawPrev[i][1]) / dt); });
+      if (Wn2) netPawPrev = pi.map((j) => [Wn2[j * 3], Wn2[j * 3 + 2]]);
     }
   }
   const pct = (arr, p) => { if (!arr.length) return NaN; const s = arr.slice().sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
@@ -105,7 +110,7 @@ try {
   const size = model ? model.hips : 1; // normalise by body size (hips height) so species compare
   const res = { animal: key, hz, frames: costs.length, failures: a.failures || 0, simd: !!net.simd,
     cost_ms: +mean(costs).toFixed(3), cost_p95: +pct(costs, 0.95).toFixed(3),
-    accel: +(mean(accs) / size).toFixed(3), jerk: +(mean(jerks) / size).toFixed(1), pops: +(pct(jolts, 0.999) / size).toFixed(1), slide: +(mean(slides) / size).toFixed(4),
+    accel: +(mean(accs) / size).toFixed(3), jerk: +(mean(jerks) / size).toFixed(1), pops: +(pct(jolts, 0.999) / size).toFixed(1), slide: +(mean(slides) / size).toFixed(4), netslide: +(mean(netSlides) / size).toFixed(4),
     turn_s: turnTime === null ? null : +turnTime.toFixed(2), stop_s: stopTime === null ? null : +stopTime.toFixed(2),
     modelBytes: buf.byteLength, checksum: +checksum.toFixed(3), stepjerk: +(mean(stepJ) / size).toFixed(0), netjerk: +(mean(netJ) / size).toFixed(1), groups: Object.fromEntries(Object.keys(gj).map((g) => [g, +(gj[g] / gn[g] / size).toFixed(0)])), net_ms: +(split.net / costs.length).toFixed(3), rig_ms: +(split.rig / costs.length).toFixed(3), fx_ms: +(split.fx / costs.length).toFixed(3) };
   if (q.get('debug')) res.speeds = speeds.filter((_, i) => i % 6 === 0);

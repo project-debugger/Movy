@@ -27,7 +27,7 @@ jaguar, rabbit). Add `?animal=horse` or `?animal=human` to the address to start 
 appears instead of the keys.
 
 - **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
-- **Human**: `WASD` walk, `Shift` run, `Z` slow walk, hold `C` to strafe (keep facing where the camera looks, so
+- **Human**: `WASD` walk, `Shift` run, hold `C` to strafe (keep facing where the camera looks, so
   `A`/`D` side-step and `S` walks backwards).
 - Drag to turn the camera, wheel to zoom.
 
@@ -70,7 +70,7 @@ const person = new NeuralHuman(THREE, scene, humanNet);
 
 // every frame: world-space direction (x, z), a gait, an optional one-shot action (animals) or facing (humans)
 wolf.update({ move: [0, 1], gait: 'run', action: null }, dt);    // gaits 'walk' | 'run' | 'sprint'; actions 'jump', 'sit', 'block' (rear up)
-person.update({ move: [1, 0], gait: 'walk', face: [0, 1] }, dt);  // gaits 'crouch' (slow) | 'walk' | 'run'; face: null = face the travel direction
+person.update({ move: [1, 0], gait: 'walk', face: [0, 1] }, dt);  // gaits 'walk' | 'run'; face: null = face the travel direction
 wolf.speed; person.speed;          // current ground speed, m/s
 wolf.worldXZ(); person.worldXZ();  // position, for your camera
 ```
@@ -107,8 +107,8 @@ current pose + joint velocities ──────────────┘   
   short quantisation-aware fine-tune (`--quant int8`); the validation loss is unchanged by the rounding. The runtime
   expands them to float32 once, at load.
 - **Runtime extras** (not learned): inputs clamped to 8 standard deviations so harsh input can't make the network
-  diverge; bone lengths restored every step; planted paws and feet pinned until they would slide more than 10 cm
-  (animals) / 6 cm (humans); the player path's spring half-life is 0.08 s for animals and 0.16 s for humans.
+  diverge; bone lengths restored every step; planted paws and feet pinned until they fall 20 cm behind the network's
+  (animals, at the recorded dog's size, scaled with the body) / 10 cm (humans); the player path's spring half-life is 0.08 s for animals and 0.16 s for humans.
 - **Other species**: the dog's motion is re-proportioned to each body (leg lengths measured on the model)
   and time-scaled by size, so big animals step more slowly. Per-species styles sit on top: rabbits bound with
   each pair of legs together, elephants never gallop, horses run faster, cats and foxes step quicker, and horses,
@@ -136,13 +136,16 @@ same machine, run back to back:
 | Per frame (mean of 10 animals) | Before | Now |
 |---|---|---|
 | Model file | 1.55 MB (float16) | **0.34 MB** (int8) |
-| Network | 0.15–0.18 ms | **0.09 ms** |
-| Rig (skinned bones, IK, paws) | 0.15–0.17 ms | **0.11 ms** |
-| Total `update()` | 0.37–0.42 ms | **0.29–0.30 ms** |
-| Mean bone acceleration / jerk | 30.1 / 1976 | 27.8 / 1848 (smoother) |
+| Network | 0.15–0.18 ms | **0.085–0.09 ms** |
+| Rig (skinned bones, IK, paws) | 0.15–0.17 ms | **0.10–0.11 ms** |
+| Total `update()` | 0.37–0.42 ms | **0.26–0.30 ms** |
+| Mean bone acceleration (m/s² per hip height) / jerk | 30.1 / 1976 | 27.8 / 1860 (smoother) |
+| Planted paw sliding (m/s per hip height) | 0.553 | 0.546 |
+| Turn 90° / stop from a gallop (s) | 0.69 / 0.87 | 0.65 / 0.92 |
+| Worst jolts (99.9th percentile, a few frames: sudden stops, rearing up) | 81 k | 103 k (worse) |
 
-The rig is faster with bit-identical output (bone positions match the previous version to 1e-12 m over the whole
-script): it reads world matrices it has just computed instead of re-walking the hierarchy, and skins each paw's
+The rig's speed-up does not change what it computes (bone positions match the version before it to 1e-12 m over the
+whole script): it reads world matrices it has just computed instead of re-walking the hierarchy, and skins each paw's
 sole points with one matrix per bone instead of one per vertex. The human, with its mannequin, costs 0.11–0.14 ms
 per frame.
 
@@ -160,7 +163,7 @@ per frame.
 | **Speed** | Network about 0.09 ms per step with WebAssembly SIMD. Network plus bone update for a skinned model: 0.3 ms per frame |
 | **Parity** | The JS runtime matches PyTorch to 1e-6 on the test vector written by `training/parity.py` (`node tools/parity.mjs`) |
 | **Intended use** | Real-time quadruped locomotion in games, prototypes and research, **non-commercial** |
-| **Limitations** | Only the dog is real data: other species move with dog motion on their own proportions, so a horse gallops like a large dog and an elephant like a slow one (stiffer backs soften this). Flat ground only (no stairs, slopes or obstacles). Planted paws still slide a little while moving, slightly more than with the previous, 4× larger model |
+| **Limitations** | Only the dog is real data: other species move with dog motion on their own proportions, so a horse gallops like a large dog and an elephant like a slow one (stiffer backs soften this). Flat ground only (no stairs, slopes or obstacles). Planted paws still slide a little while moving (as much as with the previous, 4× larger model), and a few frames at sudden stops or when rearing up jolt more than before |
 | **Licence** | Weights: CC BY-NC 4.0 ([MODEL_LICENSE](MODEL_LICENSE)). Code: Apache-2.0 ([LICENSE](LICENSE)) |
 
 Smaller is not automatically worse here: the 128-unit network has a lower validation loss than the previous 256-unit
@@ -179,11 +182,11 @@ not just the loss: `node tools/capture.mjs` renders frames from the demo.
 | **Training data** | 100STYLE motion capture (Mason, Starke, Komura 2022), styles *Neutral* ("normal walking") and *Rushed* ("rushing about swinging arms for extra momentum", how people walk and run faster): forward, backward and sideways walking and running, standing and free transitions, 60 fps, mirrored left/right, about 17 min before mirroring. A walk/run label comes from the recording (transitions: from the heels' duty factor) |
 | **Training** | 4 experts of 128 units, 60 epochs over 106,824 samples plus 2 int8 quantisation-aware epochs, about 3 min on 3 CPU threads. Every 9th recording held out |
 | **Loss** | Validation 0.063 (normalised MSE) |
-| **Behaviour** | Walks at 0.8–1.75 m/s with no flight phase; runs at 1.9–2.2 m/s with both feet off the ground 19–24% of the time (the recording: 26%). Turns 90° in 0.77 s and stops in 0.58 s. Strafing: facing held within 1°, travel direction within 7–13° (sideways and backwards) |
+| **Behaviour** | Walks at 1.2–1.8 m/s with no flight phase; runs at 2.0–2.2 m/s with both feet off the ground 22–24% of the time (the recording: 26%). Turns 90° in 0.76 s and stops in 0.6–0.8 s. Strafing at a walk: facing held within 1°, travel direction within 3° (backwards) to 16° (sideways)
 | **Smoothness** | Joint jerk of the network's own 60 Hz steps 240–480 m/s³ in steady walking and running, within the range of the recordings themselves (80–650 m/s³ from slow walk to rushed run) |
 | **Speed** | Network plus controller plus mannequin: 0.11–0.14 ms per frame |
 | **Intended use** | Real-time human locomotion in games, prototypes and research; commercial use allowed with attribution |
-| **Limitations** | Flat ground; walking and running only (no jumps, crouching, or actions); top speed about 2.2 m/s (a jog: 100STYLE was captured in a small room); below ~0.75 m/s the feet start to shuffle. The body is a mannequin built from primitives: there is no skinned human model yet |
+| **Limitations** | Flat ground; walking and running only (no jumps, crouching, or actions); top speed about 2.2 m/s (a jog: 100STYLE was captured in a small room); asked to walk slower than ~0.95 m/s the network stops stepping and glides, so the controller never asks for less. The body is a mannequin built from primitives: there is no skinned human model yet |
 | **Licence** | Weights: CC BY 4.0 ([MODEL_LICENSE](MODEL_LICENSE)). Code: Apache-2.0 ([LICENSE](LICENSE)) |
 
 ## Train your own

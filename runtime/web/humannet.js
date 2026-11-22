@@ -5,7 +5,7 @@
 // contacts with two-bone leg IK, and the rendered pose is interpolated between steps with C1-continuous Hermite curves.
 //
 //   const human = new NeuralHuman(THREE, scene, net);           // net = new DogNet(meta, buffer) from models/aihuman.gguf
-//   human.update({ move: [x, z], gait: 'walk' | 'run' | 'sprint' | 'crouch', face: null | [x, z] }, dt);  (crouch = slow walk)
+//   human.update({ move: [x, z], gait: 'walk' | 'run' | 'sprint', face: null | [x, z] }, dt);
 //   (face: keep looking that way while moving - strafing and walking backwards; null faces the travel direction)
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -23,8 +23,9 @@ export class NeuralHuman {
     this.ix = Object.fromEntries(this.names.map((n, i) => [n, i]));
     this.feet = m.feet.map((n) => this.ix[n]); // L heel (ankle), L ball (toe), R heel, R ball
     const sp = m.speeds || {};
-    // m/s; the recordings walk at 0.8-1.7 m/s and run at 1.4-2.0 m/s (slower than ~0.75 m/s the feet start to shuffle)
-    this.speeds = { crouch: 0.8, walk: 1.15, run: Math.max(2.0, (sp.FR || 1.8) * 1.2), sprint: 2.4, ...opts.speeds };
+    // m/s. Below ~0.95 m/s the network stops stepping and glides in its standing pose, so walks never ask for less
+    // (crouch is the slowest walk); runs: 1.9-2.2 m/s
+    this.speeds = { crouch: 1.0, walk: 1.15, run: Math.max(2.0, (sp.FR || 1.8) * 1.2), sprint: 2.4, ...opts.speeds };
     this.nL = m.labels.length; this.TS = 6 + this.nL; // path sample: pos 2, facing 2, velocity 2, labels (run)
     this.scale = opts.scale || 1; this.size = 1.0 * this.scale; // hip height: frames the camera like the animals
     this.root = new THREE.Group(); scene.add(this.root);
@@ -70,7 +71,8 @@ export class NeuralHuman {
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1]));
     const face = c.face && Math.hypot(c.face[0], c.face[1]) > 1e-3 ? Math.atan2(c.face[0], c.face[1]) : null;
     if (mag < 0.05) return { v: [0, 0], yaw: face ?? this.faceYaw, moving: false };
-    const sp = (this.speeds[c.gait] ?? this.speeds.walk) * (c.gait === 'walk' || c.gait === 'crouch' ? Math.max(0.7, mag) : mag > 0.6 ? 1 : 0.6);
+    const sp = c.gait === 'walk' || c.gait === 'crouch' ? Math.max(this.speeds.crouch, (this.speeds[c.gait] ?? this.speeds.walk) * Math.max(0.7, mag))
+      : (this.speeds[c.gait] ?? this.speeds.walk) * (mag > 0.6 ? 1 : 0.6);
     const dir = Math.atan2(c.move[0], c.move[1]);
     return { v: [Math.sin(dir) * sp, Math.cos(dir) * sp], yaw: face ?? dir, moving: true };
   }
@@ -168,7 +170,7 @@ export class NeuralHuman {
   // heel, or hangs from the planted ball when the heel has lifted (push-off), and the leg is re-solved with two-bone
   // IK, the knee bending in its own plane. On lift-off the remaining offset fades out quickly while the foot is moving.
   plantFeet(w, dt) {
-    const S = this.scale, maxLag = 0.06 * S, ix = this.ix;
+    const S = this.scale, maxLag = (globalThis.MOVY_HUMAN_MAXLAG ?? 0.1) * S, ix = this.ix;
     for (let side = 0; side < 2; side++) {
       const sd = side ? 'Right' : 'Left', h = ix[`${sd}Hip`], k = ix[`${sd}Knee`], a = ix[`${sd}Ankle`], t = ix[`${sd}Toe`], e = ix[`${sd}ToeEnd`];
       const L = this.locks[side], heel = this.contacts[side * 2], ball = this.contacts[side * 2 + 1], on = Math.max(heel, ball);

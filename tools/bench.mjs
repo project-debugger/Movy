@@ -28,14 +28,14 @@ const rows = [];
 for (const a of animals) {
   const pg = await browser.newPage();
   let failed = null; pg.on('pageerror', (e) => { failed = e.message; console.error(a, 'pageerror', e.message); });
-  await pg.goto(`http://localhost:${port}/${page}?animal=${a}&rt=/${rt}&model=/${model}&hz=${hz}&t=${secs}${arg('debug', '') ? '&debug=1' : ''}`);
+  await pg.goto(`http://localhost:${port}/${page}?animal=${a}&rt=/${rt}&model=/${model}&hz=${hz}&t=${secs}${arg('debug', '') ? '&debug=1' : ''}${arg('query', '')}`);
   for (let i = 0; i < 1200 && !failed && !(await pg.evaluate(() => !!window.RESULT)); i++) await new Promise((r) => setTimeout(r, 250));
   const r = failed ? { animal: a, error: failed } : await pg.evaluate(() => window.RESULT);
   rows.push(r); await pg.close();
   console.log(JSON.stringify(r.groups ? { animal: r.animal, checksum: r.checksum, groups: r.groups } : r));
 }
 await browser.close(); server.close();
-const keys = ['animal', 'cost_ms', 'net_ms', 'rig_ms', 'fx_ms', 'cost_p95', 'accel', 'jerk', 'stepjerk', 'pops', 'slide', 'turn_s', 'stop_s', 'failures'];
+const keys = ['animal', 'cost_ms', 'net_ms', 'rig_ms', 'fx_ms', 'cost_p95', 'accel', 'jerk', 'stepjerk', 'pops', 'slide', 'netslide', 'turn_s', 'stop_s', 'failures'];
 console.log('\n' + keys.join('\t'));
 for (const r of rows) console.log(keys.map((k) => r[k]).join('\t'));
 const avg = (k) => rows.reduce((s, r) => s + (r[k] ?? 0), 0) / rows.length;

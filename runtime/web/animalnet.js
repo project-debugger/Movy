@@ -419,7 +419,7 @@ export class NeuralAnimal {
       ['LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftFootEnd'], ['RightUpLeg', 'RightLeg', 'RightFoot', 'RightFootEnd']];
     const G = (j) => [w[j * 3], w[j * 3 + 1], w[j * 3 + 2]], Set3 = (j, v) => { w[j * 3] = v[0]; w[j * 3 + 1] = v[1]; w[j * 3 + 2] = v[2]; };
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], len = (a) => Math.hypot(a[0], a[1], a[2]);
-    const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k], maxLag = 0.1 * this.scale;
+    const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k], maxLag = (globalThis.MOVY_MAXLAG ?? 0.2) * this.scale;
     chains.forEach((names, k) => {
       const [u, kn, an, pw] = names.map((n) => this.ix[n]), L = this.locks[k], c = this.pawC[k], p = G(pw);
       if (!L.on && c > 0.5) { L.on = true; L.p = p.slice(); }

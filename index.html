@@ -35,7 +35,7 @@
   <span class="chip" id="err"></span>
 </div>
 <div id="joy" aria-label="Move"><div id="knob"></div></div>
-<div id="keys"><span><b>WASD</b>move</span><span class="a"><b>Shift</b>gallop</span><span class="h"><b>Shift</b>run</span><span class="a"><b>Z</b>walk</span><span class="h"><b>Z</b>slow walk</span>
+<div id="keys"><span><b>WASD</b>move</span><span class="a"><b>Shift</b>gallop</span><span class="h"><b>Shift</b>run</span><span class="a"><b>Z</b>walk</span>
   <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>C</b>strafe (face the camera)</span>
   <span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
 <script type="importmap">{ "imports": { "three": "./runtime/web/vendor/three/three.module.min.js", "three/addons/": "./runtime/web/vendor/three/addons/" } }</script>
@@ -99,7 +99,6 @@ function command() {
   if (jm > 0.15) { ix = joy[0]; iy = joy[1]; gait = jm > 0.7 ? 'run' : 'walk'; }
   const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
   if (keys.has('ShiftLeft') || keys.has('ShiftRight')) gait = animal?.isHuman ? 'run' : 'sprint';
-  if (animal?.isHuman && keys.has('KeyZ')) gait = 'crouch'; // a slow walk
   const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw); // camera-relative: forward (fx, fz), right (-fz, fx)
   const action = pending; pending = null;
   const face = keys.has('KeyC') ? [fx, fz] : null; // strafe: keep facing where the camera looks
