@@ -106,10 +106,10 @@ function command() {
 }
 
 // ---- networks (one per kind of body, shared by every character of that kind) + characters
-const { meta, buffer } = readMovyNet(await fetchBuffer('models/aianimal.gguf'));
+const { meta, buffer } = readMovyNet(await fetchBuffer('models/Movy-Animals.gguf'));
 const net = new DogNet(meta, buffer);
 let humanNet = null;
-const loadHumanNet = async () => { if (!humanNet) { const h = readMovyNet(await fetchBuffer('models/aihuman.gguf')); humanNet = new DogNet(h.meta, h.buffer); } return humanNet; };
+const loadHumanNet = async () => { if (!humanNet) { const h = readMovyNet(await fetchBuffer('models/Movy-Humans.gguf')); humanNet = new DogNet(h.meta, h.buffer); } return humanNet; };
 const sel = $('#species');
 sel.add(new Option('Human', 'human'));
 for (const [k, c] of Object.entries(ANIMAL_MODELS)) sel.add(new Option(c.name, k));

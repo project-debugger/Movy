@@ -9,7 +9,7 @@ const server = http.createServer((req, res) => { const p = path.join(root, decod
 await new Promise((r) => server.listen(0, r));
 const b = await chromium.launch(), pg = await b.newPage(), cdp = await pg.context().newCDPSession(pg);
 await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 50 }); await cdp.send('Profiler.start');
-await pg.goto(`http://localhost:${server.address().port}/tools/bench.html?animal=${arg('animal', 'dog')}&model=/${arg('model', 'models/aianimal.gguf')}&t=${arg('t', '40')}`);
+await pg.goto(`http://localhost:${server.address().port}/tools/bench.html?animal=${arg('animal', 'dog')}&model=/${arg('model', 'models/Movy-Animals.gguf')}&t=${arg('t', '40')}`);
 await pg.waitForFunction(() => window.RESULT, null, { timeout: 600000 });
 const { profile } = await cdp.send('Profiler.stop'); await b.close(); server.close();
 const self = new Map(), dt = profile.timeDeltas, byId = new Map(profile.nodes.map((n) => [n.id, n]));

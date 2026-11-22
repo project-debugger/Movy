@@ -3,7 +3,7 @@ Movy model weights (models/)
 There are two models, under two different licences, because they are trained on different motion capture.
 
 ---------------------------------------------------------------------------------------------------
-models/aianimal.gguf (animals): Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)
+models/Movy-Animals.gguf (animals): Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)
 
     https://creativecommons.org/licenses/by-nc/4.0/
     Full legal text: https://creativecommons.org/licenses/by-nc/4.0/legalcode
@@ -21,7 +21,7 @@ which its authors distribute under CC BY-NC 4.0. The weights carry the same term
     advantage or monetary compensation.
 
 ---------------------------------------------------------------------------------------------------
-models/aihuman.gguf (humans): Creative Commons Attribution 4.0 (CC BY 4.0)
+models/Movy-Humans.gguf (humans): Creative Commons Attribution 4.0 (CC BY 4.0)
 
     https://creativecommons.org/licenses/by/4.0/
     Full legal text: https://creativecommons.org/licenses/by/4.0/legalcode

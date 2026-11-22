@@ -4,7 +4,7 @@
 GGUF is the single-file tensor container of ggml / llama.cpp. Here it simply holds this network's float16 (or int8 codes
 plus float16 scales, from train_mann.py --quant int8) weights and its metadata; it is not a language model and llama.cpp cannot run it. runtime/web/gguf.js reads it.
 
-    python3 training/to_gguf.py DIR_WITH_DOGNET models/aianimal.gguf
+    python3 training/to_gguf.py DIR_WITH_DOGNET models/Movy-Animals.gguf
 """
 import json
 import struct
@@ -35,7 +35,7 @@ def main():
     src, dst = Path(sys.argv[1]), Path(sys.argv[2]); stem = sys.argv[3] if len(sys.argv) > 3 else 'dognet'
     meta = json.loads((src / f'{stem}.json').read_text()); blob = (src / f'{stem}.bin').read_bytes()
     tensors = meta.pop('tensors')
-    arch = meta.get('arch', 'mann-quadruped'); name = meta.get('name', 'Movy aianimal (quadruped motion network)')
+    arch = meta.get('arch', 'mann-quadruped'); name = meta.get('name', 'Movy-Animals')
     kvs = [kv('general.architecture', T_STRING, arch), kv('general.name', T_STRING, name),
            kv('general.license', T_STRING, meta.get('license', '')), kv('general.alignment', T_UINT32, ALIGN),
            kv(f'{arch}.expert_count', T_UINT32, meta['experts']), kv(f'{arch}.hidden_size', T_UINT32, meta['hidden']),

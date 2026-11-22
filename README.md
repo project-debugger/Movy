@@ -37,8 +37,8 @@ appears instead of the keys.
 
 | Path | What it is |
 |---|---|
-| `models/aianimal.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
-| `models/aihuman.gguf` | The human model: 0.31 M weights, same format, 0.34 MB |
+| `models/Movy-Animals.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
+| `models/Movy-Humans.gguf` | The human model: 0.31 M weights, same format, 0.34 MB |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run, facing separate from travel for strafing, heel-and-ball foot planting with soft two-bone IK) and a mannequin body |
 | `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, a muscle and breathing shader |
@@ -60,8 +60,8 @@ import { NeuralHuman } from './runtime/web/humannet.js';
 import { loadAnimalModel } from './runtime/web/animalmesh.js';
 
 const load = async (url) => { const { meta, buffer } = readMovyNet(await (await fetch(url)).arrayBuffer()); return new DogNet(meta, buffer); };
-const animalNet = await load('models/aianimal.gguf');             // one network, shared by every animal
-const humanNet = await load('models/aihuman.gguf');               // one network, shared by every human
+const animalNet = await load('models/Movy-Animals.gguf');             // one network, shared by every animal
+const humanNet = await load('models/Movy-Humans.gguf');               // one network, shared by every human
 
 const fetchBuffer = async (p) => (await fetch(p)).arrayBuffer();
 const model = await loadAnimalModel(THREE, 'wolf', fetchBuffer);  // or null for a simple primitive body
@@ -155,8 +155,8 @@ per frame.
 
 | | |
 |---|---|
-| **Model** | `aianimal` v1, architecture `mann-quadruped` |
-| **Size** | 0.32 M parameters, int8 expert weights + float16, 0.34 MB (`models/aianimal.gguf`) |
+| **Model** | `Movy-Animals` v1, architecture `mann-quadruped` |
+| **Size** | 0.32 M parameters, int8 expert weights + float16, 0.34 MB (`models/Movy-Animals.gguf`) |
 | **Training data** | 41 min of dog motion capture, 51 clips at 60 fps, mirrored left/right (Zhang, Starke, Komura, Saito 2018). About 3 min where the dog stands on a raised surface were dropped. Actions labelled automatically from posture: lying down, leaping (flight phases at speed), rearing (about 4 min in total) |
 | **Training** | 4 experts of 128 units, 40 epochs over 253,336 samples plus 2 int8 quantisation-aware epochs, about 6 min on 2 CPU threads (PyTorch). 5 clips held out for validation |
 | **Loss** | Validation 0.236 (normalised MSE; the previous 256-unit float16 model: 0.242). The full per-epoch history is in the file's metadata (`training.history`) |
@@ -177,8 +177,8 @@ not just the loss: `node tools/capture.mjs` renders frames from the demo.
 
 | | |
 |---|---|
-| **Model** | `aihuman` v0, architecture `mann-biped` |
-| **Size** | 0.31 M parameters, int8 expert weights + float16, 0.34 MB (`models/aihuman.gguf`) |
+| **Model** | `Movy-Humans` v1, architecture `mann-biped` |
+| **Size** | 0.31 M parameters, int8 expert weights + float16, 0.34 MB (`models/Movy-Humans.gguf`) |
 | **Training data** | 100STYLE motion capture (Mason, Starke, Komura 2022), styles *Neutral* ("normal walking") and *Rushed* ("rushing about swinging arms for extra momentum", how people walk and run faster): forward, backward and sideways walking and running, standing and free transitions, 60 fps, mirrored left/right, about 17 min before mirroring. A walk/run label comes from the recording (transitions: from the heels' duty factor) |
 | **Training** | 4 experts of 128 units, 60 epochs over 106,824 samples plus 2 int8 quantisation-aware epochs, about 3 min on 3 CPU threads. Every 9th recording held out |
 | **Loss** | Validation 0.063 (normalised MSE) |
@@ -198,13 +198,13 @@ pip install -r training/requirements.txt
 #   https://starke-consult.de/AI4Animation/SIGGRAPH_2018/MotionCapture.zip  → unzip into data/dog/
 python3 training/train_mann.py --data data/dog --out out/ --hidden 128 --epochs 40 --quant int8 --qat-epochs 2
 python3 training/parity.py out/ out/parity.json          # test vector: PyTorch outputs from the exported weights
-python3 training/to_gguf.py out/ models/aianimal.gguf     # pack into one GGUF file
-node tools/parity.mjs models/aianimal.gguf out/parity.json
+python3 training/to_gguf.py out/ models/Movy-Animals.gguf     # pack into one GGUF file
+node tools/parity.mjs models/Movy-Animals.gguf out/parity.json
 
 # humans: 100STYLE (CC BY 4.0), https://zenodo.org/records/8127870 → 100STYLE.zip, unzip into data/
 python3 training/train_human.py --data data/100STYLE --out out_h/ --hidden 128 --epochs 60
 python3 training/parity.py out_h/ out_h/parity.json humannet
-python3 training/to_gguf.py out_h/ models/aihuman.gguf humannet
+python3 training/to_gguf.py out_h/ models/Movy-Humans.gguf humannet
 ```
 
 Both scripts take `--experts`, `--hidden`, `--batch`, `--threads`, `--noise` (noise on the input pose), `--quant`
@@ -218,7 +218,7 @@ most 1024 px).
 ```bash
 node tools/bench.mjs                                   # all animals: cost split, smoothness, paw sliding, turn / stop times
 node tools/bench.mjs --model other.gguf --rt path/to/runtime/web --animals dog,horse   # compare a model or runtime
-node tools/bench.mjs --page tools/bench_human.html --animals human --model models/aihuman.gguf
+node tools/bench.mjs --page tools/bench_human.html --animals human --model models/Movy-Humans.gguf
 node tools/capture.mjs --animal horse --keys KeyD,ShiftLeft --seconds 1 --every 4 --out /tmp/frames   # frames (or --mp4)
 node tools/profile.mjs --animal horse                  # CPU profile, top functions
 ```
@@ -226,10 +226,10 @@ node tools/profile.mjs --animal horse                  # CPU profile, top functi
 ## Licences
 
 - **Code** (`runtime/`, `training/`, `tools/`, `index.html`): Apache-2.0, see [LICENSE](LICENSE).
-- **Animal model weights** (`models/aianimal.gguf`): **CC BY-NC 4.0**, because they are trained on the MANN dog
+- **Animal model weights** (`models/Movy-Animals.gguf`): **CC BY-NC 4.0**, because they are trained on the MANN dog
   motion capture, which is CC BY-NC 4.0. Non-commercial use only, with attribution; see [MODEL_LICENSE](MODEL_LICENSE).
   For a commercial game, retrain on motion data you are allowed to use commercially.
-- **Human model weights** (`models/aihuman.gguf`): **CC BY 4.0**, because they are trained on 100STYLE, which is
+- **Human model weights** (`models/Movy-Humans.gguf`): **CC BY 4.0**, because they are trained on 100STYLE, which is
   CC BY 4.0. Commercial use allowed, with attribution; see [MODEL_LICENSE](MODEL_LICENSE).
 - **Animal models** (`assets/models/`): Creative Commons models from Sketchfab, each with its own author and licence
   (CC BY; the horse CC BY-SA; the cat CC BY-NC). See [NOTICE](NOTICE).

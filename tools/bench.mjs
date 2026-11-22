@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs tools/bench.html in headless Chromium for each animal and prints a table.
-//   node tools/bench.mjs [--animals dog,wolf] [--model models/aianimal.gguf] [--rt runtime/web] [--hz 60] [--json out.json]
+//   node tools/bench.mjs [--animals dog,wolf] [--model models/Movy-Animals.gguf] [--rt runtime/web] [--hz 60] [--json out.json]
 // --rt and --model are paths relative to the repository root (so a saved copy of an older runtime can be compared).
 import http from 'node:http';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const animals = arg('animals', 'dog,wolf,fox,cat,horse,bear,elephant,tiger,jaguar,rabbit').split(',');
-const rt = arg('rt', 'runtime/web'), model = arg('model', 'models/aianimal.gguf'), hz = arg('hz', '60'), secs = arg('t', '40');
+const rt = arg('rt', 'runtime/web'), model = arg('model', 'models/Movy-Animals.gguf'), hz = arg('hz', '60'), secs = arg('t', '40');
 const page = arg('page', 'tools/bench.html');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };
 const server = http.createServer((req, res) => {

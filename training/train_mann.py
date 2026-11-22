@@ -342,7 +342,7 @@ def export(model, stats, names, bvh, a, hist, ntrain, nval, val_names, start_pos
         add(f"{k}_mean", stats[k][0]); add(f"{k}_std", stats[k][1])
     (out / "dognet.bin").write_bytes(b"".join(parts))
     rest = (np.linalg.norm(bvh.offsets, axis=1) * 0.01).tolist()
-    meta = {"tensors": meta_t, "dtype": "int8+float16" if q8 else "float16", "experts": a.experts, "hidden": a.hidden, "fps": FPS, "offsets": OFFS, "future": FUT,
+    meta = {"arch": "mann-quadruped", "name": "Movy-Animals", "tensors": meta_t, "dtype": "int8+float16" if q8 else "float16", "experts": a.experts, "hidden": a.hidden, "fps": FPS, "offsets": OFFS, "future": FUT,
             "labels": LABELS, "points": names, "parents": bvh.parents, "rest_lengths": rest, "paws": PAWS,
             "layout": {"x": "13 traj samples x (pos2, dir2, vel2, labels), then positions P x3, velocities P x3 (root frame)",
                        "y": "positions P x3, velocities P x3, root velocity x,z (m/s), yaw rate (rad/s), 6 future samples x (pos2, dir2, vel2), 4 contacts",

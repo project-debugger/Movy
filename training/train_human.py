@@ -8,7 +8,7 @@ its own next 1 s of path and four foot contacts (heel and ball of each foot). Fa
 in the path, so the character can walk forward, sideways (strafe) and backwards with the same network.
 
     python3 training/train_human.py --data <folder with 100STYLE> --out out/ --hidden 128 --quant int8
-    python3 training/parity.py out/ out/parity.json humannet && python3 training/to_gguf.py out/ models/aihuman.gguf humannet
+    python3 training/parity.py out/ out/parity.json humannet && python3 training/to_gguf.py out/ models/Movy-Humans.gguf humannet
 """
 from __future__ import annotations
 
@@ -227,7 +227,7 @@ def export(model, stats, names, bvh, a, hist, ntrain, nval, val_names, start_pos
         add(f"{k}_mean", stats[k][0]); add(f"{k}_std", stats[k][1])
     (out / "humannet.bin").write_bytes(b"".join(parts))
     rest = (np.linalg.norm(bvh.offsets, axis=1) * 0.01).tolist()
-    meta = {"arch": "mann-biped", "name": "Movy aihuman (human locomotion network)", "tensors": meta_t,
+    meta = {"arch": "mann-biped", "name": "Movy-Humans", "tensors": meta_t,
             "dtype": "int8+float16" if q8 else "float16", "experts": a.experts, "hidden": a.hidden, "fps": FPS, "offsets": OFFS, "future": FUT,
             "labels": LABELS, "points": names, "parents": bvh.parents, "rest_lengths": rest, "feet": FEET, "speeds": speeds,
             "layout": {"x": "13 path samples x (pos2, facing2, vel2, labels), then positions P x3, velocities P x3 (root frame)",

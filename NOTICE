@@ -1,6 +1,6 @@
 Movy
-Code: Apache License 2.0 (LICENSE). Model weights (MODEL_LICENSE): animals (models/aianimal.gguf) CC BY-NC 4.0,
-humans (models/aihuman.gguf) CC BY 4.0.
+Code: Apache License 2.0 (LICENSE). Model weights (MODEL_LICENSE): animals (models/Movy-Animals.gguf) CC BY-NC 4.0,
+humans (models/Movy-Humans.gguf) CC BY 4.0.
 
 ---------------------------------------------------------------------------------------------------
 Training data (the model weights are derived from it)
@@ -11,7 +11,7 @@ Training data (the model weights are derived from it)
   Licence: CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/)
   Not redistributed here. training/dogdata.py names the download.
 
-  Human motion capture (models/aihuman.gguf), from "100STYLE": the Neutral and Rushed styles
+  Human motion capture (models/Movy-Humans.gguf), from "100STYLE": the Neutral and Rushed styles
   Ian Mason, Sebastian Starke, Taku Komura. "Real-Time Style Modelling of Human Locomotion via Feature-Wise
   Transformations and Local Motion Phases". I3D 2022.
   https://zenodo.org/records/8127870

@@ -4,7 +4,7 @@
 // blended with the network's own prediction), the network steps at 60 Hz, feet are planted from its heel / ball
 // contacts with two-bone leg IK, and the rendered pose is interpolated between steps with C1-continuous Hermite curves.
 //
-//   const human = new NeuralHuman(THREE, scene, net);           // net = new DogNet(meta, buffer) from models/aihuman.gguf
+//   const human = new NeuralHuman(THREE, scene, net);           // net = new DogNet(meta, buffer) from models/Movy-Humans.gguf
 //   human.update({ move: [x, z], gait: 'walk' | 'run' | 'sprint', face: null | [x, z] }, dt);
 //   (face: keep looking that way while moving - strafing and walking backwards; null faces the travel direction)
 

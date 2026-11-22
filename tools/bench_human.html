@@ -9,7 +9,7 @@
 // per requested speed, the speed reached, flight time (both feet off the ground: running), planted-foot sliding and
 // joint jerk; then a 90 degree turn, a stop, and strafing / walking backwards with a fixed facing.
 import * as THREE from 'three';
-const q = new URLSearchParams(location.search), rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/aihuman.gguf', hz = +(q.get('hz') || 60);
+const q = new URLSearchParams(location.search), rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/Movy-Humans.gguf', hz = +(q.get('hz') || 60);
 if (q.get('maxlag')) globalThis.MOVY_HUMAN_MAXLAG = +q.get('maxlag');
 const { readMovyNet } = await import(`${rt}/gguf.js`);
 const { DogNet } = await import(`${rt}/animalnet.js`);

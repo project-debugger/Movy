@@ -17,7 +17,7 @@
 //   turn/stop seconds to turn 90 degrees while running / to come to rest (responsiveness, so smoothness is not bought with lag)
 import * as THREE from 'three';
 const q = new URLSearchParams(location.search);
-const rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/aianimal.gguf', key = q.get('animal') || 'dog';
+const rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/Movy-Animals.gguf', key = q.get('animal') || 'dog';
 const hz = +(q.get('hz') || 60), seconds = +(q.get('t') || 40);
 if (q.get('maxlag')) globalThis.MOVY_MAXLAG = +q.get('maxlag');
 const fetchBuffer = async (p) => { const r = await fetch(p.startsWith('..') || p.startsWith('/') ? p : '../' + p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.arrayBuffer(); };
