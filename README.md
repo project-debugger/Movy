@@ -12,7 +12,7 @@ wolf. Each is a realistic skinned model whose bones follow the network's joints.
 
 ![The human network: walking (left) and running (right)](docs/images/human.jpg)
 
-*The human network, walking and running, on the built-in mannequin body.*
+*The human network standing, walking and running, on the built-in body (no character asset needed).*
 
 ## Try it
 
@@ -40,7 +40,7 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 | `models/Movy-Animals.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
 | `models/Movy-Humans.gguf` | The human model: 0.31 M weights, same format, 0.34 MB |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
-| `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run, facing separate from travel for strafing, heel-and-ball foot planting with soft two-bone IK) and a mannequin body |
+| `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run, facing separate from travel for strafing, smooth stops, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and a clothed body built from shapes (skinned torso, lathe-turned limbs) |
 | `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, a muscle and breathing shader |
 | `runtime/web/rabbitgait.js` | The rabbit's own gait (hop-walk and half-bound) for legs and back, steered by the network |
 | `runtime/web/animals.js` | Per-species proportions, speeds and styles (also draws a simple primitive body when no model is loaded) |
@@ -137,6 +137,13 @@ current pose + joint velocities ──────────────┘   
   loose at the tip, and the body's acceleration pushes it the other way: tails lag turns, whip and bob with the
   stride instead of moving like a rigid handle.
 - **Soft IK.** The human legs never ask for a fully straight knee (the solution snaps there); the target is eased in.
+- **Human stops, turns and idle.** The human network brakes from a walk in a quarter of a second and then never quite
+  stops (it creeps on at 0.13-0.18 m/s); with no input the body follows its own critically damped stop instead (about
+  0.75 s from a walk, one or two steps) and then stays put. In sharp turns the network turns the body on planted
+  feet; a planted foot that falls 10 cm behind takes a quick small step (0.18 s, 4.5 cm high) instead of sliding,
+  which turns the slide into the shuffle steps people make when turning (foot sliding while running back the other
+  way: 0.68 to under 0.15 m/s). Standing, the body breathes, sways a few millimetres over the ankles, shifts its
+  weight from leg to leg and glances around now and then; moving, the head looks into turns before the body follows.
 - **Standing still means still.** With no input, the network's root kept creeping at about 0.06 m/s at dog scale (a
   dog slid 26 cm in 5 s while "standing", dragging its planted paws); that slow creep is removed (eased in and out
   over 0.15 s, never touching real stops, leaps or rearing), so animals settle and stay put while still breathing and
@@ -161,7 +168,7 @@ same machine, run back to back:
 
 The rig's speed-up does not change what it computes (bone positions match the version before it to 1e-12 m over the
 whole script): it reads world matrices it has just computed instead of re-walking the hierarchy, and skins each paw's
-sole points with one matrix per bone instead of one per vertex. The human, with its mannequin, costs 0.11–0.14 ms
+sole points with one matrix per bone instead of one per vertex. The human, with its body, costs 0.11–0.14 ms
 per frame.
 
 ## Model cards
@@ -199,9 +206,9 @@ not just the loss: `node tools/capture.mjs` renders frames from the demo.
 | **Loss** | Validation 0.063 (normalised MSE) |
 | **Behaviour** | Walks at 1.2–1.8 m/s with no flight phase; runs at 2.0–2.2 m/s with both feet off the ground 22–24% of the time (the recording: 26%). Turns 90° in 0.76 s and stops in 0.6–0.8 s. Strafing at a walk: facing held within 1°, travel direction within 3° (backwards) to 16° (sideways)
 | **Smoothness** | Joint jerk of the network's own 60 Hz steps 240–480 m/s³ in steady walking and running, within the range of the recordings themselves (80–650 m/s³ from slow walk to rushed run) |
-| **Speed** | Network plus controller plus mannequin: 0.11–0.14 ms per frame |
+| **Speed** | Network plus controller plus body: 0.11–0.14 ms per frame |
 | **Intended use** | Real-time human locomotion in games, prototypes and research; commercial use allowed with attribution |
-| **Limitations** | Flat ground; walking and running only (no jumps, crouching, or actions); top speed about 2.2 m/s (a jog: 100STYLE was captured in a small room); asked to walk slower than ~0.95 m/s the network stops stepping and glides, so the controller never asks for less. The body is a mannequin built from primitives: there is no skinned human model yet |
+| **Limitations** | Flat ground; walking and running only (no jumps, crouching, or actions); top speed about 2.2 m/s (a jog: 100STYLE was captured in a small room); asked to walk slower than ~0.95 m/s the network stops stepping and glides, so the controller never asks for less. The body is built from shapes (a skinned torso, lathe-turned limbs, clothes): a real skinned human model would look better and can be added the way the animals use theirs |
 | **Licence** | Weights: CC BY 4.0 ([MODEL_LICENSE](MODEL_LICENSE)). Code: Apache-2.0 ([LICENSE](LICENSE)) |
 
 ## Train your own

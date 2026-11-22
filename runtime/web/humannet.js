@@ -1,4 +1,4 @@
-// Human locomotion: Movy's human network (training/train_human.py, 100STYLE motion capture) driving a mannequin body.
+// Human locomotion: Movy's human network (training/train_human.py, 100STYLE motion capture) driving a clothed body.
 // The same mode-adaptive network as the animals (DogNet: gating network + expert MLPs, WebAssembly SIMD), with a
 // biped controller: the player's move direction and an optional facing direction become a 2 s path (spring-smoothed,
 // blended with the network's own prediction), the network steps at 60 Hz, feet are planted from its heel / ball
@@ -13,7 +13,8 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // responsiveness: the path's spring half-life (s), the facing turn rate (1/s), the player path's weight near and far
-export const HUMAN_RESPONSE = { pathHalfLife: 0.16, yawRate: 9, nearWeight: 0.6, farWeight: 0.95 };
+// (stopHalfLife: the path's half-life when slowing to a stop - people take one or two steps, ~0.6-0.9 s, to stop)
+export const HUMAN_RESPONSE = { pathHalfLife: 0.16, stopHalfLife: 0.3, yawRate: 9, nearWeight: 0.6, farWeight: 0.95 };
 
 export class NeuralHuman {
   constructor(THREE, scene, net, opts = {}) {
@@ -43,11 +44,14 @@ export class NeuralHuman {
     this.hist = []; for (let k = 0; k < 61; k++) this.hist.push({ x, z, yaw, vx: 0, vz: 0, run: 0 });
     this.runS = 0;
     this.future = m.future.map(() => ({ x, z, dx: Math.sin(yaw), dz: Math.cos(yaw), vx: 0, vz: 0 }));
-    this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0;
-    this.locks = [0, 1].map(() => ({ on: false, a: [0, 0], t: [0, 0], off: [0, 0], gx: 0, gz: 0 }));
+    this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0; this.stillW = 1;
+    this.locks = [0, 1].map(() => ({ on: false, a: [0, 0], t: [0, 0], off: [0, 0], gx: 0, gz: 0, re: null }));
     this.world = this.toWorldPose(); this.plantFeet(this.world, 1 / 60);
     this.prevWorld = this.world; this.prev2World = this.world; this.Wi = new Float32Array(P * 3);
     this.X = new Float32Array(this.net.nx); this.G = new Float32Array(this.net.ng);
+    // idle life (breathing, sway, weight shifts, glances) and where the head looks; seeded so runs repeat
+    this.seed = 20251; this.idleT = 0; this.breath = 0;
+    this.shift = { x: 0, v: 0, target: 0, next: 2.5 }; this.glance = { yaw: 0, vy: 0, pitch: 0, vp: 0, ty: 0, tp: 0, next: 1.5 };
   }
   teleport(x, z, yaw) { this.reset(x / this.scale, z / this.scale, yaw); }
   worldXZ() { return [this.pos[0] * this.scale, this.pos[1] * this.scale]; }
@@ -87,7 +91,7 @@ export class NeuralHuman {
     // player's path: critically damped spring on velocity toward the command; facing turns toward the wanted yaw
     const want = [];
     { let px = this.pos[0], pz = this.pos[1], vx = this.rootVel[0], vz = this.rootVel[1], ax = 0, az = 0, y = this.yaw;
-      const om = 2 / R.pathHalfLife, dv = des.v;
+      const om = 2 / (des.moving ? R.pathHalfLife : R.stopHalfLife), dv = des.v;
       for (let k = 1; k <= 60; k++) {
         const e = Math.exp(-om * dt), jx = vx - dv[0], jz = vz - dv[1], j1x = ax + jx * om, j1z = az + jz * om;
         vx = e * (jx + j1x * dt) + dv[0]; vz = e * (jz + j1z * dt) + dv[1]; ax = e * (ax - j1x * om * dt); az = e * (az - j1z * om * dt);
@@ -128,8 +132,23 @@ export class NeuralHuman {
     let r = 0; const nP = new Float32Array(P * 3), nV = new Float32Array(P * 3);
     for (let i = 0; i < P * 3; i++) nP[i] = Y[r++];
     for (let i = 0; i < P * 3; i++) nV[i] = Y[r++];
-    let vRx = Y[r++], vRz = Y[r++]; const yawRate = clamp(Y[r++], -8, 8);
+    let vRx = Y[r++], vRz = Y[r++], yawRate = clamp(Y[r++], -8, 8);
     const vm = Math.hypot(vRx, vRz); if (vm > 4) { vRx *= 4 / vm; vRz *= 4 / vm; }
+    // stopping and standing: the network brakes from a walk in a quarter of a second and then never quite stops (it
+    // creeps on at 0.13-0.18 m/s: 78 cm in 5 s). With no input the body follows its own critically damped stop instead
+    // (half-life stopHalfLife: ~0.75 s from a walk to rest, one or two steps) and then stays put; the network keeps
+    // animating the steps. Eased in and out over 0.2 s, so starting to move again hands back smoothly.
+    this.stillW += ((des.moving ? 0 : 1) - this.stillW) * (1 - Math.exp(-dt / 0.2));
+    if (des.moving || !this.stopV) this.stopV = { v: this.rootVel.slice(), a: [0, 0] };
+    else {
+      const om = 2 / R.stopHalfLife, e = Math.exp(-om * dt), sv = this.stopV;
+      for (let i = 0; i < 2; i++) { const j1 = sv.a[i] + sv.v[i] * om; sv.v[i] = e * (sv.v[i] + j1 * dt); sv.a[i] = e * (sv.a[i] - j1 * om * dt); }
+    }
+    if (this.stillW > 1e-3 && !globalThis.MOVY_NO_STILL) {
+      const k = this.stillW, sx = c * this.stopV.v[0] - s * this.stopV.v[1], sz = s * this.stopV.v[0] + c * this.stopV.v[1]; // planned stop, root frame
+      vRx = lerp(vRx, sx, k); vRz = lerp(vRz, sz, k);
+      yawRate *= 1 - k * (1 - clamp((Math.abs(yawRate) - 0.15) / 0.35, 0, 1));
+    }
     const wvx = c * vRx + s * vRz, wvz = -s * vRx + c * vRz, oldPos = this.pos.slice(), oldYaw = this.yaw;
     this.pos[0] += wvx * dt; this.pos[1] += wvz * dt; this.yaw = wrapA(this.yaw + yawRate * dt); this.rootVel = [wvx, wvz];
     const c1 = Math.cos(this.yaw), s1 = Math.sin(this.yaw);
@@ -158,15 +177,59 @@ export class NeuralHuman {
     this.pose = nP; this.vel = nV;
     this.hist.push({ x: this.pos[0], z: this.pos[1], yaw: this.yaw, vx: wvx, vz: wvz, run: this.runS }); if (this.hist.length > 61) this.hist.shift();
     this.speed = Math.hypot(wvx, wvz) * this.scale;
-    this.world = this.plantFeet(this.toWorldPose(), dt);
+    const w = this.toWorldPose(); this.alive(w, dt, des);
+    this.world = this.plantFeet(w, dt);
   }
   toWorldPose() {
     const P = this.P, c = Math.cos(this.yaw), s = Math.sin(this.yaw), S = this.scale, out = new Float32Array(P * 3), wx = this.pos[0] * S, wz = this.pos[1] * S;
     for (let j = 0; j < P; j++) { const x = this.pose[j * 3] * S, z = this.pose[j * 3 + 2] * S; out[j * 3] = wx + c * x + s * z; out[j * 3 + 1] = this.pose[j * 3 + 1] * S; out[j * 3 + 2] = wz - s * x + c * z; }
     return out;
   }
+  rnd() { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296; }
+  // A person standing still is never still: the network settles into one fixed pose, so on top of it the body breathes
+  // (~14 breaths a minute), sways a few millimetres over the ankles, every few seconds settles its weight onto one leg
+  // (pelvis toward it, the other hip dropping, that knee softening) and now and then glances around. All of it fades
+  // in over a second after stopping and out as soon as the character moves. While moving, the head leads turns: it
+  // looks toward where the body is turning before the body gets there. Feet are untouched (planting keeps them down).
+  alive(w, dt, des) {
+    const ix = this.ix, S = this.scale, c = Math.cos(this.yaw), sn = Math.sin(this.yaw), still = this.stillW;
+    this.idleT = still > 0.9 ? this.idleT + dt : 0;
+    const k = still * clamp(this.idleT / 1.2, 0, 1) ** 2 * (3 - 2 * clamp(this.idleT / 1.2, 0, 1));
+    this.breath = (this.breath + dt * 2 * Math.PI * 0.23) % (2 * Math.PI);
+    // events: weight shifts and glances (seeded random timing)
+    const sh = this.shift, gl = this.glance;
+    if (k > 0.5) {
+      sh.next -= dt; if (sh.next <= 0) { const r = this.rnd(); sh.target = r < 0.4 ? -1 : r < 0.8 ? 1 : 0; sh.next = 3.5 + 5 * this.rnd(); }
+      gl.next -= dt; if (gl.next <= 0) {
+        const back = Math.abs(gl.ty) > 0.05; gl.ty = back ? 0 : (this.rnd() < 0.5 ? -1 : 1) * (0.25 + 0.45 * this.rnd()); gl.tp = back ? 0 : (this.rnd() - 0.6) * 0.25;
+        gl.next = back ? 2 + 4 * this.rnd() : 0.8 + 1.6 * this.rnd();
+      }
+    } else { sh.target = 0; gl.ty = 0; gl.tp = 0; sh.next = Math.max(sh.next, 1.5); gl.next = Math.max(gl.next, 1); }
+    // head leads turns while moving: a share of the remaining turn, up to 45 degrees
+    const lead = des.moving ? clamp(Math.atan2(Math.sin(des.yaw - this.yaw), Math.cos(des.yaw - this.yaw)) * 0.6, -0.8, 0.8) : 0;
+    const spring = (o, x, v, t, w2) => { const a = w2 * w2 * (t - o[x]) - 2 * w2 * o[v]; o[v] += a * dt; o[x] += o[v] * dt; };
+    spring(sh, 'x', 'v', sh.target, 3.2); spring(gl, 'yaw', 'vy', gl.ty * k + lead, 7); spring(gl, 'pitch', 'vp', gl.tp * k, 6);
+    if (k < 1e-3 && Math.abs(sh.x) < 1e-4) return;
+    // body frame: left (+x local) and forward (+z local) in world
+    const L = [c, -sn], F = [sn, c], feet = new Set(['LeftAnkle', 'LeftToe', 'LeftToeEnd', 'RightAnkle', 'RightToe', 'RightToeEnd'].map((n) => ix[n]));
+    const ank = [(w[ix.LeftAnkle * 3] + w[ix.RightAnkle * 3]) / 2, (w[ix.LeftAnkle * 3 + 1] + w[ix.RightAnkle * 3 + 1]) / 2, (w[ix.LeftAnkle * 3 + 2] + w[ix.RightAnkle * 3 + 2]) / 2];
+    const t = this.clock, n1 = 0.6 * Math.sin(2 * Math.PI * 0.13 * t) + 0.4 * Math.sin(2 * Math.PI * 0.31 * t + 1.7), n2 = 0.6 * Math.sin(2 * Math.PI * 0.11 * t + 0.4) + 0.4 * Math.sin(2 * Math.PI * 0.27 * t + 2.9);
+    const ap = k * 0.008 * n1 * S, ml = k * 0.006 * n2 * S, shift = sh.x * 0.03 * S, hipH = w[ix.Hips * 3 + 1] - ank[1];
+    const upper = new Set(['Chest3', 'Chest4', 'Neck', 'Head', 'HeadEnd', 'LeftCollar', 'RightCollar', 'LeftShoulder', 'RightShoulder', 'LeftElbow', 'RightElbow', 'LeftWrist', 'RightWrist', 'LeftWristEnd', 'RightWristEnd'].map((n) => ix[n]));
+    const br = Math.sin(this.breath) * k; this.breathS = br;
+    for (let j = 0; j < this.P; j++) {
+      if (feet.has(j)) continue;
+      const hgt = clamp((w[j * 3 + 1] - ank[1]) / Math.max(1e-3, hipH), 0, 1.8); // sway grows with height above the ankles
+      const dx = (ml * hgt + shift * Math.min(1, hgt)), dz = ap * hgt;
+      w[j * 3] += L[0] * dx + F[0] * dz; w[j * 3 + 2] += L[1] * dx + F[1] * dz;
+      if (upper.has(j)) { w[j * 3 + 1] += 0.0035 * S * br; if (j === ix.Chest3 || j === ix.Chest4) { w[j * 3] += F[0] * 0.002 * S * br; w[j * 3 + 2] += F[1] * 0.002 * S * br; } }
+    }
+    // weight on one leg: that hip rises a little, the other drops (its knee softens through the leg IK)
+    const drop = sh.x * 0.012 * S; w[ix.LeftHip * 3 + 1] += drop; w[ix.RightHip * 3 + 1] -= drop;
+  }
   // Foot planting: while the heel or the ball of a foot is on the ground (network contacts), that foot stays where it
-  // landed (sliding only when it falls more than 6 cm behind the network's foot); the ankle target follows the planted
+  // landed; if the network's foot gets 10 cm away (it turns the body on planted feet in sharp turns) the foot takes a
+  // quick small step there instead of sliding; the ankle target follows the planted
   // heel, or hangs from the planted ball when the heel has lifted (push-off), and the leg is re-solved with two-bone
   // IK, the knee bending in its own plane. On lift-off the remaining offset fades out quickly while the foot is moving.
   plantFeet(w, dt) {
@@ -176,25 +239,32 @@ export class NeuralHuman {
       const L = this.locks[side], heel = this.contacts[side * 2], ball = this.contacts[side * 2 + 1], on = Math.max(heel, ball);
       const Ax = w[a * 3], Ay = w[a * 3 + 1], Az = w[a * 3 + 2], Tx = w[t * 3], Tz = w[t * 3 + 2];
       if (!L.on && on > 0.5) { L.on = true; L.a = [Ax, Az]; L.t = [Tx, Tz]; }
-      else if (L.on && on < 0.3) { L.on = false; L.off = [L.gx - Ax, L.gz - Az]; }
-      let gx, gz;
-      if (L.on) {
+      else if (L.on && on < 0.3) { L.on = false; L.re = null; L.off = [L.gx - Ax, L.gz - Az]; }
+      let gx, gz, lift = 0;
+      if (L.on && L.re) {
+        // a quick re-step: the foot lifts a little and is placed where the network's foot now is (instead of sliding)
+        L.re.u = Math.min(1, L.re.u + dt / L.re.dur); const e2 = L.re.u * L.re.u * (3 - 2 * L.re.u);
+        gx = lerp(L.re.a[0], Ax, e2); gz = lerp(L.re.a[1], Az, e2); lift = 0.045 * S * Math.sin(Math.PI * L.re.u);
+        if (L.re.u >= 1) { L.re = null; L.a = [Ax, Az]; L.t = [Tx, Tz]; }
+      } else if (L.on) {
         // heel strike before the ball is down: the ball follows the foot's shape; once down it stays
         if (ball < 0.5) { L.t[0] = L.a[0] + (Tx - Ax); L.t[1] = L.a[1] + (Tz - Az); }
-        // the planted foot slides (as a whole) only when the network's foot gets too far ahead
+        // the network's foot moves on while planted (it turns the body on its feet in sharp turns): rather than sliding
+        // the planted foot after it, take a quick small step to where it should be once it falls stepLag behind
         const dx = Tx - L.t[0], dz = Tz - L.t[1], d = Math.hypot(dx, dz);
-        if (d > maxLag) { const f = 1 - maxLag / d; L.t[0] += dx * f; L.t[1] += dz * f; L.a[0] += dx * f; L.a[1] += dz * f; }
+        if (d > maxLag) L.re = { u: 0, dur: 0.18, a: L.a.slice() };
         // heel down: the ankle stays; heel up (push-off): the ankle rolls about the planted ball with the network's foot
         const hw = clamp((heel - 0.3) / 0.4, 0, 1), px = L.t[0] + (Ax - Tx), pz = L.t[1] + (Az - Tz);
         gx = lerp(px, L.a[0], hw); gz = lerp(pz, L.a[1], hw); L.a[0] = gx; L.a[1] = gz;
+        if (L.re) L.re.a = [gx, gz];
       } else {
         const fade = Math.exp(-dt / 0.08); L.off[0] *= fade; L.off[1] *= fade; gx = Ax + L.off[0]; gz = Az + L.off[1];
       }
       L.gx = gx; L.gz = gz;
       // hip-knee-ankle: ankle to its goal (soft reach), the foot keeps its shape, the knee bends in the network's plane
       const Hx = w[h * 3], Hy = w[h * 3 + 1], Hz = w[h * 3 + 2], Kx = w[k * 3], Ky = w[k * 3 + 1], Kz = w[k * 3 + 2];
-      const l1 = Math.hypot(Kx - Hx, Ky - Hy, Kz - Hz), l2 = Math.hypot(Ax - Kx, Ay - Ky, Az - Kz), reach = l1 + l2, soft = 0.05 * reach, hard = reach - soft;
-      let nx = gx - Hx, ny = Ay - Hy, nz = gz - Hz; const dist = Math.hypot(nx, ny, nz) || 1e-6;
+      const l1 = this.rest[k] * S, l2 = this.rest[a] * S, reach = l1 + l2, soft = 0.05 * reach, hard = reach - soft; // thigh, shin
+      let nx = gx - Hx, ny = Ay + lift - Hy, nz = gz - Hz; const dist = Math.hypot(nx, ny, nz) || 1e-6;
       // soft reach: a target near full extension is eased in, so the knee never snaps straight
       const dd = dist > hard ? hard + soft * (1 - Math.exp(-(dist - hard) / soft)) : dist; nx /= dist; ny /= dist; nz /= dist;
       const Ex = Hx + nx * dd, Ey = Hy + ny * dd, Ez = Hz + nz * dd, sx = Ex - Ax, sy = Ey - Ay, sz = Ez - Az;
@@ -207,35 +277,72 @@ export class NeuralHuman {
     for (const n of ['LeftToeEnd', 'RightToeEnd', 'LeftToe', 'RightToe']) { const j = ix[n]; if (w[j * 3 + 1] < 0.004 * S) w[j * 3 + 1] = 0.004 * S; }
     return w;
   }
-  // ---------------------------------------------------------------- mannequin body
+  // ---------------------------------------------------------------- body
+  // A person built from shapes, sized from the skeleton's bone lengths: one skinned torso (pelvis, waist and chest bones,
+  // so it bends and twists with the spine), limbs turned on a lathe with real muscle profiles, a t-shirt, trousers and
+  // sneakers, hair. style: { skin, shirt, pants, shoes, hair } colours.
   buildBody() {
-    const T = this.THREE, S = this.scale;
+    const T = this.THREE, S = this.scale, st = this.style, ix = this.ix;
     const mat = (c, r) => new T.MeshStandardMaterial({ color: c, roughness: r, metalness: 0 });
-    this.mSkin = mat(this.style.color || '#d9b48f', 0.62); this.mJoint = mat(this.style.joint || '#b88d68', 0.55); this.mDark = mat('#3b3633', 0.5);
+    this.mSkin = mat(st.skin || '#c99a7a', 0.55); this.mShirt = mat(st.shirt || '#4f6d8f', 0.82); this.mPants = mat(st.pants || '#2f3644', 0.88);
+    this.mShoe = mat(st.shoes || '#ebe7df', 0.6); this.mSole = mat('#3b3734', 0.75); this.mHair = mat(st.hair || '#3a2a1f', 0.8); this.mDark = mat('#1f1c1b', 0.35);
     this.sphere = new T.SphereGeometry(1, 28, 18);
     const mesh = (geo, m) => { const o = new T.Mesh(geo, m); o.castShadow = true; o.receiveShadow = false; this.root.add(o); return o; }; // no self-shadowing: overlapping parts made shadow-map stairs
-    this.parts = {
-      pelvis: mesh(this.sphere, this.mSkin), belly: mesh(this.sphere, this.mSkin), chest: mesh(this.sphere, this.mSkin),
-      head: mesh(this.sphere, this.mSkin), jaw: mesh(this.sphere, this.mSkin), nose: mesh(this.sphere, this.mSkin),
-    };
+    this.buildTorso();
+    this.parts = { head: mesh(this.sphere, this.mSkin), jaw: mesh(this.sphere, this.mSkin), nose: mesh(this.sphere, this.mSkin), hair: mesh(this.sphere, this.mHair) };
     this.parts.eyes = [0, 1].map(() => mesh(this.sphere, this.mDark));
-    // limbs: tapered tubes built at the skeleton's (fixed) bone lengths, capped by ball joints - an artist's mannequin
+    this.parts.ears = [0, 1].map(() => mesh(this.sphere, this.mSkin));
+    // limbs: lathe-turned at the bone's (fixed) length; profile = [[fraction along the bone, radius (m)], ...]
     this.limbs = [];
-    const L = (a, b, ra, rb) => {
-      const len = this.rest[this.ix[b]] * S, g = new T.CylinderGeometry(rb * S, ra * S, len, 20, 1, true); g.translate(0, len / 2, 0);
-      this.limbs.push({ a: this.ix[a], b: this.ix[b], len, o: mesh(g, this.mSkin) });
+    const L = (a, b, prof, m, from = 0, to = 1) => {
+      const len = this.rest[ix[b]] * S, pts = prof.filter(([u]) => u >= from - 1e-6 && u <= to + 1e-6).map(([u, r]) => new T.Vector2(r * S, u * len));
+      this.limbs.push({ a: ix[a], b: ix[b], len, o: mesh(new T.LatheGeometry(pts, 22), m) });
     };
-    L('Neck', 'Head', 0.052, 0.046);
+    L('Neck', 'Head', [[0, 0.056], [0.6, 0.05], [1, 0.047]], this.mSkin);
     for (const sd of ['Left', 'Right']) {
-      L(`${sd}Collar`, `${sd}Shoulder`, 0.045, 0.054); L(`${sd}Shoulder`, `${sd}Elbow`, 0.05, 0.037); L(`${sd}Elbow`, `${sd}Wrist`, 0.036, 0.026);
-      L(`${sd}Hip`, `${sd}Knee`, 0.078, 0.05); L(`${sd}Knee`, `${sd}Ankle`, 0.049, 0.033);
+      L(`${sd}Collar`, `${sd}Shoulder`, [[0, 0.05], [1, 0.06]], this.mShirt);
+      L(`${sd}Shoulder`, `${sd}Elbow`, [[0, 0.05], [0.3, 0.051], [0.6, 0.043], [0.88, 0.038], [1, 0.036]], this.mSkin);
+      L(`${sd}Shoulder`, `${sd}Elbow`, [[0, 0.059], [0.35, 0.057], [0.42, 0.056]], this.mShirt);           // short sleeve
+      L(`${sd}Elbow`, `${sd}Wrist`, [[0, 0.037], [0.2, 0.041], [0.55, 0.034], [0.85, 0.027], [1, 0.025]], this.mSkin);
+      L(`${sd}Hip`, `${sd}Knee`, [[0, 0.088], [0.25, 0.082], [0.6, 0.068], [0.9, 0.056], [1, 0.055]], this.mPants);
+      L(`${sd}Knee`, `${sd}Ankle`, [[0, 0.055], [0.3, 0.054], [0.7, 0.05], [1, 0.048]], this.mPants);         // straight trouser leg
     }
-    const jr = { Shoulder: 0.056, Elbow: 0.038, Wrist: 0.027, Hip: 0.078, Knee: 0.051, Ankle: 0.035 };
-    this.joints = Object.entries(jr).flatMap(([n, r]) => ['Left', 'Right'].map((sd) => ({ j: this.ix[sd + n], r: r * S, o: mesh(this.sphere, this.mJoint) })));
-    this.hands = ['Left', 'Right'].map((sd) => ({ a: this.ix[`${sd}Wrist`], b: this.ix[`${sd}WristEnd`], o: mesh(this.sphere, this.mSkin) }));
-    this.footM = ['Left', 'Right'].map((sd) => ({ a: this.ix[`${sd}Ankle`], t: this.ix[`${sd}Toe`], e: this.ix[`${sd}ToeEnd`], foot: mesh(this.sphere, this.mSkin), toes: mesh(this.sphere, this.mSkin) }));
+    const jr = [['Shoulder', 0.06, this.mShirt], ['Elbow', 0.037, this.mSkin], ['Wrist', 0.026, this.mSkin], ['Knee', 0.056, this.mPants]];
+    this.joints = jr.flatMap(([n, r, m]) => ['Left', 'Right'].map((sd) => ({ j: ix[sd + n], r: r * S, o: mesh(this.sphere, m) })));
+    this.hands = ['Left', 'Right'].map((sd) => ({ a: ix[`${sd}Wrist`], b: ix[`${sd}WristEnd`], o: mesh(this.sphere, this.mSkin), thumb: mesh(this.sphere, this.mSkin), side: sd === 'Left' ? 1 : -1 }));
+    this.footM = ['Left', 'Right'].map((sd) => ({ a: ix[`${sd}Ankle`], t: ix[`${sd}Toe`], e: ix[`${sd}ToeEnd`], foot: mesh(this.sphere, this.mShoe), toes: mesh(this.sphere, this.mShoe), sole: mesh(this.sphere, this.mSole) }));
     this.tmp = { a: new T.Vector3(), b: new T.Vector3(), c: new T.Vector3(), d: new T.Vector3(), x: new T.Vector3(), y: new T.Vector3(), z: new T.Vector3(), m: new T.Matrix4(), up: new T.Vector3(0, 1, 0) };
-    this.v = Object.fromEntries(['hips', 'chest', 'neckB', 'head', 'headE', 'left', 'leftC', 'upP', 'fwdP', 'upC', 'fwdC', 'ch2', 'hUp', 'hF', 'hL', 'e', 'bf', 'bu', 'heel', 'fu'].map((k) => [k, new T.Vector3()]));
+    this.v = Object.fromEntries(['hips', 'chest', 'neckB', 'head', 'headE', 'left', 'leftC', 'upP', 'fwdP', 'upC', 'fwdC', 'ch2', 'hUp', 'hF', 'hL', 'e', 'bf', 'bu', 'heel', 'fu', 'lw', 'uw'].map((k) => [k, new T.Vector3()]));
+  }
+  // the torso: a lathe-like shell with elliptical rings (hips, waist, chest, shoulders), skinned to three bones that
+  // follow the network's pelvis, waist and chest
+  buildTorso() {
+    const T = this.THREE, S = this.scale, R = (n) => this.rest[this.ix[n]] * S;
+    const yW = R('Chest') + R('Chest2'), yC = yW + R('Chest3') + R('Chest4'), yN = yC + R('Neck');
+    this.torsoY = [0, yW, yC];
+    // [height as a fraction of hips-to-neck, half width (m), depth / width, forward offset (m)]
+    const prof = [[-0.24, 0.03, 0.8, -0.01], [-0.215, 0.1, 0.72, -0.012], [-0.15, 0.158, 0.7, -0.016], [-0.06, 0.168, 0.68, -0.012], [0.06, 0.16, 0.64, -0.004],
+      [0.22, 0.142, 0.62, 0.004], [0.4, 0.145, 0.63, 0.008], [0.58, 0.163, 0.66, 0.014], [0.74, 0.176, 0.66, 0.016], [0.87, 0.184, 0.62, 0.008],
+      [0.95, 0.158, 0.66, 0.0], [1.0, 0.09, 0.85, 0.0], [1.04, 0.058, 1.0, 0.0]];
+    const at = (f, k) => { let i = 1; while (i < prof.length - 1 && prof[i][0] < f) i++; const a = prof[i - 1], b = prof[i], u = clamp((f - a[0]) / (b[0] - a[0]), 0, 1), e = u * u * (3 - 2 * u); return lerp(a[k], b[k], e); };
+    const rings = 52, seg = 30, f0 = prof[0][0], f1 = prof[prof.length - 1][0], pos = [], idx = [], si = [], sw = [];
+    const wts = (y) => { // pelvis -> waist -> chest, smooth
+      const a = clamp((y - 0.08 * yN) / (yW - 0.08 * yN), 0, 1), b = clamp((y - yW) / (yC - yW), 0, 1), sa = a * a * (3 - 2 * a), sb = b * b * (3 - 2 * b);
+      return y < yW ? [1 - sa, sa, 0] : [0, 1 - sb, sb];
+    };
+    for (let r = 0; r <= rings; r++) {
+      const f = f0 + (f1 - f0) * r / rings, y = f * yN, hw = at(f, 1) * S, dr = at(f, 2), zo = at(f, 3) * S, w = wts(y);
+      for (let k = 0; k <= seg; k++) { const th = (k / seg) * Math.PI * 2; pos.push(hw * Math.cos(th), y, zo + hw * dr * Math.sin(th)); si.push(0, 1, 2, 0); sw.push(w[0], w[1], w[2], 0); }
+    }
+    // trousers below the shirt's hem, shirt above: one shell, two materials (two overlapping shells flickered)
+    const hem = Math.round(rings * (0.02 - f0) / (f1 - f0));
+    for (let r = 0; r < rings; r++) for (let k = 0; k < seg; k++) { const a = r * (seg + 1) + k, b = a + seg + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    g.addGroup(0, hem * seg * 6, 0); g.addGroup(hem * seg * 6, (rings - hem) * seg * 6, 1);
+    g.setAttribute('skinIndex', new T.Uint16BufferAttribute(si, 4)); g.setAttribute('skinWeight', new T.Float32BufferAttribute(sw, 4)); g.computeVertexNormals();
+    const bones = this.torsoY.map((y) => { const b = new T.Bone(); b.position.set(0, y, 0); return b; });
+    const m = new T.SkinnedMesh(g, [this.mPants, this.mShirt]); m.castShadow = true; m.frustumCulled = false; bones.forEach((b) => m.add(b)); m.updateMatrixWorld(true);
+    m.bind(new T.Skeleton(bones)); this.root.add(m); this.torso = { mesh: m, bones };
   }
   render(W) {
     const T = this.tmp, S = this.scale, V = (j, out) => out.set(W[j * 3], W[j * 3 + 1], W[j * 3 + 2]);
@@ -243,40 +350,55 @@ export class NeuralHuman {
       T.z.copy(fwd).normalize(); T.x.crossVectors(up, T.z).normalize(); T.y.crossVectors(T.z, T.x); T.m.makeBasis(T.x, T.y, T.z);
       o.position.copy(p); o.quaternion.setFromRotationMatrix(T.m); o.scale.set(rx, ry, rz);
     };
+    // bone frame: x = left, y = up (along the spine), z = forward
+    const frame = (b, p, left, up) => { T.y.copy(up).normalize(); T.x.copy(left).addScaledVector(T.y, -left.dot(T.y)).normalize(); T.z.crossVectors(T.x, T.y); T.m.makeBasis(T.x, T.y, T.z); b.position.copy(p); b.quaternion.setFromRotationMatrix(T.m); };
     const ix = this.ix, p = this.parts, v = this.v;
-    // body frames: left from the hips / shoulders, up along the spine, forward = left x up
     const hips = V(ix.Hips, v.hips), neckB = V(ix.Neck, v.neckB), head = V(ix.Head, v.head), headE = V(ix.HeadEnd, v.headE);
     const left = v.left.subVectors(V(ix.LeftHip, T.a), V(ix.RightHip, T.b)).normalize(), leftC = v.leftC.subVectors(V(ix.LeftShoulder, T.a), V(ix.RightShoulder, T.b)).normalize();
     const upP = v.upP.subVectors(V(ix.Chest, T.a), hips).normalize(), fwdP = v.fwdP.crossVectors(left, upP).normalize();
     const chest = V(ix.Chest3, v.chest), upC = v.upC.subVectors(neckB, chest).normalize(), fwdC = v.fwdC.crossVectors(leftC, upC).normalize();
-    // torso: pelvis, abdomen and ribcage
-    blob(p.pelvis, T.d.copy(hips).addScaledVector(upP, 0.015 * S), fwdP, upP, 0.155 * S, 0.115 * S, 0.11 * S);
-    const ch2 = V(ix.Chest2, v.ch2), bu = v.bu.copy(upC).lerp(upP, 0.5).normalize(), bf = v.bf.copy(fwdC).lerp(fwdP, 0.5).normalize();
-    blob(p.belly, T.d.copy(ch2).addScaledVector(bu, -0.035 * S).addScaledVector(bf, 0.008 * S), bf, bu, 0.135 * S, 0.13 * S, 0.1 * S);
-    blob(p.chest, T.d.copy(chest).addScaledVector(upC, 0.075 * S).addScaledVector(fwdC, 0.012 * S), fwdC, upC, 0.165 * S, 0.17 * S, 0.118 * S);
-    // head: up along Head -> HeadEnd, facing the chest's forward
-    const hUp = v.hUp.subVectors(headE, head).normalize(), hF = v.hF.copy(fwdC).addScaledVector(hUp, -fwdC.dot(hUp)).normalize(), hL = v.hL.crossVectors(hUp, hF);
+    // torso bones: pelvis, waist (between), chest; the chest breathes
+    const [b0, b1, b2] = this.torso.bones;
+    frame(b0, hips, left, upP);
+    frame(b1, V(ix.Chest2, v.ch2), v.lw.copy(left).add(leftC), v.uw.subVectors(V(ix.Chest3, T.c), V(ix.Chest, T.d)));
+    frame(b2, V(ix.Chest4, T.c), leftC, upC);
+    const br = 1 + 0.012 * (this.breathS || 0); b2.scale.set(br, 1 + 0.004 * (this.breathS || 0), br);
+    // head: up along Head -> HeadEnd, facing the chest's forward, turned where it looks
+    const hUp = v.hUp.subVectors(headE, head).normalize(), hF = v.hF.copy(fwdC).addScaledVector(hUp, -fwdC.dot(hUp)).normalize();
+    { // the recorded actor walks looking a little down: carry the head ~10 degrees higher, plus any glance
+      const yaw = this.glance?.yaw || 0, pitch = (this.glance?.pitch || 0) - 0.17;
+      hF.applyAxisAngle(hUp, yaw); const side = v.hL.crossVectors(hUp, hF).normalize();
+      hF.applyAxisAngle(side, pitch); hUp.applyAxisAngle(side, pitch);
+    }
+    const hL = v.hL.crossVectors(hUp, hF);
     const hc = T.d.copy(head).addScaledVector(hUp, 0.085 * S).addScaledVector(hF, 0.012 * S);
-    blob(p.head, hc, hF, hUp, 0.077 * S, 0.1 * S, 0.094 * S);
-    blob(p.jaw, T.a.copy(hc).addScaledVector(hUp, -0.052 * S).addScaledVector(hF, 0.032 * S), hF, hUp, 0.058 * S, 0.05 * S, 0.062 * S);
-    blob(p.nose, T.a.copy(hc).addScaledVector(hUp, -0.008 * S).addScaledVector(hF, 0.094 * S), hF, hUp, 0.012 * S, 0.02 * S, 0.016 * S);
-    p.eyes.forEach((o, k) => { o.position.copy(hc).addScaledVector(hUp, 0.018 * S).addScaledVector(hF, 0.08 * S).addScaledVector(hL, (k ? -1 : 1) * 0.032 * S); o.scale.setScalar(0.011 * S); });
+    blob(p.head, hc, hF, hUp, 0.074 * S, 0.098 * S, 0.092 * S);
+    blob(p.hair, T.a.copy(hc).addScaledVector(hUp, 0.018 * S).addScaledVector(hF, -0.016 * S), hF, hUp, 0.08 * S, 0.092 * S, 0.094 * S);
+    blob(p.jaw, T.a.copy(hc).addScaledVector(hUp, -0.048 * S).addScaledVector(hF, 0.018 * S), hF, hUp, 0.054 * S, 0.046 * S, 0.058 * S);
+    blob(p.nose, T.a.copy(hc).addScaledVector(hUp, -0.01 * S).addScaledVector(hF, 0.09 * S), hF, hUp, 0.011 * S, 0.019 * S, 0.016 * S);
+    p.eyes.forEach((o, k) => { o.position.copy(hc).addScaledVector(hUp, 0.014 * S).addScaledVector(hF, 0.078 * S).addScaledVector(hL, (k ? -1 : 1) * 0.031 * S); o.scale.setScalar(0.0095 * S); });
+    p.ears.forEach((o, k) => blob(o, T.a.copy(hc).addScaledVector(hL, (k ? -1 : 1) * 0.073 * S).addScaledVector(hF, -0.004 * S), hF, hUp, 0.011 * S, 0.026 * S, 0.018 * S));
     // limbs and joints
     for (const l of this.limbs) {
       const a = V(l.a, T.a), d = V(l.b, T.b).sub(a), len = d.length() || 1e-6;
       l.o.position.copy(a); l.o.quaternion.setFromUnitVectors(T.up, d.multiplyScalar(1 / len)); l.o.scale.set(1, len / l.len, 1);
     }
     for (const j of this.joints) { V(j.j, j.o.position); j.o.scale.setScalar(j.r); }
-    for (const h of this.hands) { const a = V(h.a, T.a), d = V(h.b, T.b).sub(a); blob(h.o, T.c.copy(a).addScaledVector(d, 0.42), d, fwdC, 0.024 * S, 0.045 * S, d.length() * 0.46); }
-    // feet: rigid with the ankle -> ball bone (the heel sits 9 cm "below" the ankle in the foot's own frame, so the foot
-    // rolls as one piece at push-off), toes along the ball -> toe-tip segment
+    for (const h of this.hands) {
+      const a = V(h.a, T.a), d = V(h.b, T.b).sub(a), n = d.length();
+      blob(h.o, T.c.copy(a).addScaledVector(d, 0.42), d, fwdC, 0.022 * S, 0.044 * S, n * 0.45);
+      blob(h.thumb, T.c.copy(a).addScaledVector(d, 0.25).addScaledVector(fwdC, 0.02 * S), d, fwdC, 0.012 * S, 0.012 * S, n * 0.18);
+    }
+    // feet: sneakers, rigid with the ankle -> ball bone (the heel sits 9 cm "below" the ankle in the foot's frame, so the
+    // foot rolls as one piece at push-off), toe box along the ball -> toe-tip segment, a darker sole under both
     for (const f of this.footM) {
       const a = V(f.a, T.a), t = V(f.t, T.b), e = V(f.e, v.e);
       const fd = T.c.subVectors(t, a).normalize(), fu = v.fu.crossVectors(fd, left).normalize();
-      const heel = v.heel.copy(a).addScaledVector(fu, -0.09 * S).addScaledVector(fd, -0.012 * S), d = T.c.subVectors(t, heel);
-      blob(f.foot, T.d.copy(heel).add(t).multiplyScalar(0.5).addScaledVector(fu, 0.022 * S), d, fu, 0.046 * S, 0.042 * S, d.length() * 0.5 + 0.03 * S);
+      const heel = v.heel.copy(a).addScaledVector(fu, -0.09 * S).addScaledVector(fd, -0.012 * S), d = T.c.subVectors(t, heel), dl = d.length();
+      blob(f.foot, T.d.copy(heel).add(t).multiplyScalar(0.5).addScaledVector(fu, 0.026 * S), d, fu, 0.048 * S, 0.046 * S, dl * 0.5 + 0.032 * S);
+      blob(f.sole, T.d.copy(heel).add(t).multiplyScalar(0.5).addScaledVector(fu, -0.004 * S).addScaledVector(d, 0.08), d, fu, 0.05 * S, 0.016 * S, dl * 0.62 + 0.04 * S);
       const d2 = T.c.subVectors(e, t);
-      blob(f.toes, T.d.copy(t).addScaledVector(d2, 0.4).addScaledVector(fu, 0.004 * S), d2, fu, 0.043 * S, 0.022 * S, d2.length() * 0.5 + 0.022 * S);
+      blob(f.toes, T.d.copy(t).addScaledVector(d2, 0.35).addScaledVector(fu, 0.008 * S), d2, fu, 0.046 * S, 0.028 * S, d2.length() * 0.5 + 0.028 * S);
     }
   }
 }
