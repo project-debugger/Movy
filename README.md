@@ -121,7 +121,9 @@ current pose + joint velocities ──────────────┘   
   back rounding as they come through and the body surging forward with each hop. Fast, it half-bounds: both hind feet
   push off together into a flight, the front paws land one after the other, the back curls so the hind feet swing
   forward beside them, and it runs on its toes. Planted paws stay exactly where they landed; when it stops, it
-  finishes its step and sits.
+  finishes its step and sits. Before (mirrored dog legs) and now:
+
+  ![The rabbit before (dog legs) and now (hop-walk and half-bound)](docs/images/rabbit_before_after.jpg)
 
 ### What keeps the motion smooth
 
