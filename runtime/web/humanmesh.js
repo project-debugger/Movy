@@ -79,7 +79,13 @@ export class HumanRig {
       }
     }
     this.pelvisFromHips = this.head.pelvis.clone().sub(this.head.thigh_l.clone().add(this.head.thigh_r).multiplyScalar(0.5));
+    // how much lower the character's hips sit than the network's when both stand: its ankles sit lower over the shoe
+    // soles, so with its hips at the network's height its legs had to reach ~4 cm further and locked straight (knee bend
+    // on screen 2 degrees typical, against 23 in the network's walk and 29-36 in the recordings)
+    const netHipY = (this.stand[ix.LeftHip * 3 + 1] + this.stand[ix.RightHip * 3 + 1]) / 2, mhHipY = (this.head.thigh_l.y + this.head.thigh_r.y) / 2;
+    this.hipDrop = mhHipY - netHipY;
     this.shrug = 0.5; this.wrist = 0.3; // share of the network's collarbone turn and of its wrist bend that is used
+    this.posture = { lean: 5, swing: 1.5, elbow: 10 }; // at walking pace: trunk lean (degrees), arm swing gain, extra elbow bend (degrees)
   }
   // segments of the network whose turning (relative to standing) turns a bone: [primary direction, secondary direction]
   relDefs() {
@@ -130,6 +136,14 @@ export class HumanRig {
     this.defs = this.defs || this.relDefs();
     const G = (n) => new T.Vector3(W[ix[n] * 3], W[ix[n] * 3 + 1], W[ix[n] * 3 + 2]);
     for (const n of ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'clavicle_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r']) this.rel(n, G, qW[n]);
+    // walking posture: the network's walk averages 100STYLE's upright, slow-walking actor with CMU's walkers and comes
+    // out stiff (trunk 2 degrees off vertical, against 7-10 in CMU's recordings): moving, the trunk leans into the
+    // walk, a little more low in the back than at the shoulders (fading as a run's own lean takes over)
+    const mv = look?.move ?? 0, lean = (this.posture.lean * mv * (1 - 0.5 * grip)) * Math.PI / 180;
+    if (lean) {
+      const left = t[0].set(1, 0, 0).applyQuaternion(qW.pelvis);
+      for (const [n, k] of [['spine_01', 0.45], ['spine_02', 0.75], ['spine_03', 1], ['neck_01', 1], ['head', 1], ['clavicle_l', 1], ['clavicle_r', 1]]) qW[n].premultiply(this.q1.setFromAxisAngle(left, k * lean));
+    }
     // the recorded walkers watch the floor ahead (the head tips 20-30 degrees down at a walk): a downward gaze beyond
     // ~7 degrees is mostly taken back, so the character looks ahead
     {
@@ -155,7 +169,7 @@ export class HumanRig {
       qW.head.premultiply(this.q1.setFromAxisAngle(up, look.yaw || 0)).premultiply(this.q2.setFromAxisAngle(side, look.pitch || 0));
     }
     // pelvis placed so the character's hip joints sit on the network's
-    const mid = G('LeftHip').add(G('RightHip')).multiplyScalar(0.5);
+    const mid = G('LeftHip').add(G('RightHip')).multiplyScalar(0.5); mid.y += this.hipDrop;
     const pelvisPos = mid.add(t[2].copy(this.pelvisFromHips).applyQuaternion(qW.pelvis));
     b.Root.position.copy(pelvisPos).sub(this.off.pelvis); qW.Root.identity();
     // legs
@@ -198,6 +212,19 @@ export class HumanRig {
           const axis = new T.Vector3().crossVectors(u, f).normalize(), r2 = this.q2.setFromAxisAngle(axis, mx - flex);
           wr = wr.sub(el).applyQuaternion(r2).add(el); we = we.sub(el).applyQuaternion(r2).add(el);
         }
+      }
+      // walking, the arms swing wider about their own average (the network swings them through ~21 degrees, the
+      // recorded walkers 20-39) and the elbows bend a little more (15 degrees against 29): hanging nearly still and
+      // straight they looked stiff
+      if (mv > 0) {
+        const left = t[9].set(1, 0, 0).applyQuaternion(qW.spine_03), up = this.tmp[1].set(0, 1, 0).applyQuaternion(qW.spine_03), fw = this.tmp[2].set(0, 0, 1).applyQuaternion(qW.spine_03);
+        const ua = el.clone().sub(sh).normalize(), ang = Math.atan2(ua.dot(fw), -ua.dot(up)), am = this.armMean || (this.armMean = {});
+        am[sd] = am[sd] === undefined ? ang : am[sd] + (ang - am[sd]) * (1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.8));
+        const k = mv * (1 - grip), d = (this.posture.swing - 1) * (ang - am[sd]) * k;
+        const r1 = this.q2.setFromAxisAngle(left, -d);
+        el = el.sub(sh).applyQuaternion(r1).add(sh); wr = wr.sub(sh).applyQuaternion(r1).add(sh); we = we.sub(sh).applyQuaternion(r1).add(sh);
+        const r2 = this.q2.setFromAxisAngle(left, -this.posture.elbow * k * Math.PI / 180);
+        wr = wr.sub(el).applyQuaternion(r2).add(el); we = we.sub(el).applyQuaternion(r2).add(el);
       }
       const elbowDir = this.bend(sh, el, wr, back, t[6]);
       this.dir(`upperarm_${sd}`, el.clone().sub(sh), elbowDir, qW[`upperarm_${sd}`]);

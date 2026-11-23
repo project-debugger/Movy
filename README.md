@@ -165,6 +165,13 @@ current pose + joint velocities ──────────────┘   
   recorded walkers watch the floor, the runners raise the chin); the shoulders take half the recorded shrug, the
   wrists stay mostly in line with the forearms (CMU's hand points are noisy), and running the arms pump in a tighter
   arc with the elbows bent at most ~95 degrees. Average joint jitter: walking 1.37 → 0.30 degrees, running 2.87 → 0.49.
+- **A real walking posture.** The character's ankles sit lower over its shoe soles than the recorded actor's, so with
+  its hips at the actor's height its legs had to reach ~4 cm further and locked straight (knee bend on screen: 2
+  degrees typical, 45 at most, against the network's 23 and 62 and the recordings' 29-36 and 70-74): its hips now sit
+  that much lower, and the knees bend as the network's do. The network's walk blends 100STYLE's upright, slow-walking
+  actor with CMU's walkers and comes out stiff, so moving, the trunk leans 5 degrees into the walk (more in the lower
+  back), the arms swing 1.5 times wider about their own average (31 degrees front to back, the recordings 20-39) and the
+  elbows bend 10 degrees more (25, the recordings 19-29); running keeps its own lean and pump.
 - **Straight lines.** Walking straight, the network crabbed a little (its travel 2-3 degrees off its facing: 35-53 cm
   sideways over 8 s, weaving 9-15 cm). While facing and travel agree with the asked direction, 85% of the sideways
   part of the body's motion is taken out: drift 1 cm, weave under half a centimetre. A planted foot re-steps only when

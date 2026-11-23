@@ -459,11 +459,12 @@ export class NeuralHuman {
     const m = new T.SkinnedMesh(g, [this.mPants, this.mShirt]); m.castShadow = true; m.frustumCulled = false; bones.forEach((b) => m.add(b)); m.updateMatrixWorld(true);
     m.bind(new T.Skeleton(bones)); this.root.add(m); this.torso = { mesh: m, bones };
   }
-  render(W) {
+  render(W, dt) {
     if (this.rig) {
       // hands close loosely as the body speeds up into a run
       this.grip = (this.grip ?? 0) + (clamp(((this.speedAvg ?? 0) / this.scale - 1.8) / 1.2, 0, 1) - (this.grip ?? 0)) * 0.05;
       const g = this.glance, look = this.look || (this.look = {}); look.yaw = g.yaw; look.pitch = g.pitch; look.face = this.faceS;
+      look.move = clamp(((this.speedAvg ?? 0) / this.scale - 0.2) / 0.9, 0, 1); look.dt = dt ?? 1 / 60; // 0 standing - 1 at a walk's pace
       this.rig.pose(W, look, this.grip); return;
     }
     const T = this.tmp, S = this.scale, V = (j, out) => out.set(W[j * 3], W[j * 3 + 1], W[j * 3 + 2]);
