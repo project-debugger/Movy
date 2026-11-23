@@ -18,6 +18,13 @@ Training data (the model weights are derived from it)
   Licence: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
   Not redistributed here. training/humandata.py names the download.
 
+  Human motion capture (models/Movy-Humans.gguf): walks, jogs and runs (training/cmu_locomotion.tsv) from the
+  CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu
+  "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from
+  NSF EIA-0196217." The database is free for use in research and commercial projects; BVH conversion by
+  Bruce Hahne (cgspeed), read from the mirror https://github.com/una-dinosauria/cmu-mocap.
+  Not redistributed here. training/cmudata.py names the download.
+
 The network design follows the MANN paper (gating network blending expert MLPs). The implementation
 in this repository (training/train_mann.py, training/train_human.py, runtime/web/animalnet.js,
 runtime/web/humannet.js) is original.
@@ -47,6 +54,18 @@ skins and materials unchanged).
                 https://sketchfab.com/3d-models/91c61c329d2a4668816f81f08dfcd492
   rabbit.glb    "Rabbit Rigged" by FourthGreen, CC BY 4.0
                 https://sketchfab.com/3d-models/e7213589744d436b9d96e2dbb31198a5
+
+---------------------------------------------------------------------------------------------------
+Human character (assets/models/human.glb), built with tools/make_human_model.py from MakeHuman assets,
+all CC0 1.0 (public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/):
+  - hm08 base mesh, "game_engine" skeleton and skin weights: MPFB2, https://github.com/makehumancommunity/mpfb2
+  - body shape targets: the makehuman package (PyPI), https://github.com/makehumancommunity/makehuman
+  - skin young_caucasian_male, clothes male_casualsuit06 and shoes05, hair short02, eyes low-poly (brown),
+    eyebrow001, eyelashes01: the MakeHuman system assets pack,
+    https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
+  Copyright holders at the CC0 release: Data Collection AB, Joel Palmius, Jonas Hauquier. MakeHuman is a trademark
+  of its owners (CC0 does not cover trademarks): the MakeHuman logo printed on the t-shirt texture was painted out.
+  The built file is shared under CC0 1.0 as well.
 
 ---------------------------------------------------------------------------------------------------
 three.js (runtime/web/vendor/three/), MIT licence, Copyright 2010-2024 three.js authors

@@ -167,7 +167,8 @@ async function setAnimal(key) {
   setTouchButtons(key === 'human');
   const cr = $('#credit'); cr.replaceChildren();
   const link = (text, href) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text; return a; };
-  if (key === 'human') cr.append('Motion: ', link('100STYLE', 'https://zenodo.org/records/8127870'), ' (Mason, Starke, Komura), CC BY 4.0');
+  if (key === 'human') cr.append('Motion: ', link('100STYLE', 'https://zenodo.org/records/8127870'), ' (Mason, Starke, Komura), CC BY 4.0, and ',
+    link('CMU mocap', 'http://mocap.cs.cmu.edu'), '. Character: ', link('MakeHuman', 'http://www.makehumancommunity.org'), ' assets, CC0');
   else {
     const c = ANIMAL_MODELS[key]?.credit;
     if (c) cr.append('Model: ', link(`"${c.title}"`, c.url), ` by ${c.author}, ${c.license}. `);
@@ -183,7 +184,7 @@ renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (animal) {
     const t0 = performance.now(); animal.update(command(), dt); cost += (performance.now() - t0 - cost) * 0.05;
-    const [x, z] = animal.worldXZ(), size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = animal.isHuman ? 1.0 : size * 0.7;
+    const [x, z] = animal.worldXZ(), size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = cam.look ?? (animal.isHuman ? 1.0 : size * 0.7);
     camera.position.set(x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * d, h + Math.sin(cam.pitch) * d, z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * d);
     camera.lookAt(x, h, z);
     sun.position.set(x + 6, 10, z + 4); sun.target.position.set(x, 0, z);

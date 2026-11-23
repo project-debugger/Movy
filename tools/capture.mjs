@@ -2,7 +2,7 @@
 // Renders the demo (index.html) with a controlled clock and saves frames, a contact sheet or an mp4, to look at motion.
 //   node tools/capture.mjs --animal horse --keys KeyW,ShiftLeft --seconds 3 --every 4 --out /tmp/frames [--mp4 out.mp4]
 // --keys: held keys for the whole capture (WASD, ShiftLeft = gallop / run, KeyZ = walk); --warm: seconds simulated first.
-// --cam yaw,pitch,dist sets the orbit camera; --w/--h the viewport.
+// --cam yaw,pitch,dist[,look height] sets the orbit camera; --w/--h the viewport.
 // --script "1.5=KeyA,ShiftLeft;3=" changes the held keys at those times (seconds after the warm-up).
 import http from 'node:http';
 import fs from 'node:fs';
@@ -36,7 +36,7 @@ await pg.addInitScript(() => {
 });
 await pg.goto(`http://localhost:${server.address().port}/${page}?animal=${animal}${query}`);
 await pg.waitForFunction(() => window.MOVY && (window.MOVY.animal || window.MOVY.human), null, { timeout: 120000, polling: 100 });
-await pg.evaluate(({ keys, cam }) => { for (const k of keys) window.MOVY.keys.add(k); if (cam && window.MOVY.cam) { const [y, p, d] = cam.split(',').map(Number); Object.assign(window.MOVY.cam, { yaw: y, pitch: p, dist: d }); } }, { keys, cam });
+await pg.evaluate(({ keys, cam }) => { for (const k of keys) window.MOVY.keys.add(k); if (cam && window.MOVY.cam) { const [y, p, d, l] = cam.split(',').map(Number); Object.assign(window.MOVY.cam, { yaw: y, pitch: p, dist: d }, Number.isFinite(l) ? { look: l } : {}); } }, { keys, cam });
 let t = 1000;
 const step = async (n) => { await pg.evaluate(({ t0, n }) => { for (let i = 0; i < n; i++) window.__step(t0 + i * 1000 / 60); }, { t0: t, n }); t += n * 1000 / 60; };
 await step(Math.round(warm * 60));

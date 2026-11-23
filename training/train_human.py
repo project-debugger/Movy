@@ -188,6 +188,10 @@ def main() -> int:
     ap.add_argument("--run-repeat", type=int, default=3, help="CMU running clips count this many times (there are few)")
     ap.add_argument("--rollout", type=int, default=0, help="steps of autoregressive fine-tuning: the network is fed its own predicted pose")
     ap.add_argument("--rollout-epochs", type=int, default=10)
+    ap.add_argument("--rollout-detach", type=int, default=0, help="truncate back-propagation through the rollout every this many steps (0: never)")
+    ap.add_argument("--kinds", default="", help="100STYLE recordings to use (default all: FW,FR,BW,BR,SW,SR,ID,TR1,TR2,TR3); with --cmu, "
+                    "leaving out FR,BR,SR keeps 100STYLE's slow jogs (1.3 m/s) from sharing the run label with CMU's runs")
+    ap.add_argument("--loops", type=float, default=0.0, help="seconds: add each CMU run's steady gait cycle chained into a run this long")
     ap.add_argument("--init", default="", help="start from an exported network (folder with humannet.bin / .json; same data and settings)")
     a = ap.parse_args()
     torch.set_num_threads(a.threads); torch.manual_seed(0); np.random.seed(0)
@@ -195,18 +199,19 @@ def main() -> int:
     styles = a.styles.split(",")
     LABELS = ["run"] + ([f"style:{st}" for st in styles[1:]] if a.style_labels else []); TS = 6 + len(LABELS)
     t0 = time.time()
-    clips = load_styles(a.data, a.styles.split(","))
+    clips = load_styles(a.data, a.styles.split(","), *([a.kinds.split(",")] if a.kinds else []))
     names = clips[0][1].names; ix = {n: i for i, n in enumerate(names)}; P = len(names)
     val_names = {c[0] for c in clips[3::9]}                     # every 9th recording held out
     if a.cmu:
-        cmu, rt = load_cmu(a.cmu, a.cmu_select, clips[0][1], np.concatenate([c[2] for c in clips]))
+        cmu, rt = load_cmu(a.cmu, a.cmu_select, clips[0][1], np.concatenate([c[2] for c in clips]), loops=a.loops)
         print(f"CMU: {len(cmu)} clips, {sum(len(c[2]) for c in cmu) / 3600:.1f} min ({len(rt.dropped)} skipped: {rt.dropped})", flush=True)
-        val_names |= {c[0] for c in cmu[4::9]}
+        val_names |= {c[0] for c in [c for c in cmu if "loop" not in c[0]][4::9]}
+        val_names |= {c[0].replace("_run.bvh", "loop_run.bvh") for c in cmu if c[0] in val_names}  # a held-out run's loop too
         clips = clips + cmu
     swap = [names.index(n.replace("Left", "#").replace("Right", "Left").replace("#", "Right")) for n in names]
     sgn = facing_sign(clips, ix)
     train = [c for c in clips if c[0] not in val_names]; val = [c for c in clips if c[0] in val_names]
-    train += [c for c in train if c[0].startswith("CMU_") and c[0].endswith("_run.bvh")] * (a.run_repeat - 1)
+    train += [c for c in train if c[0].startswith("CMU_") and c[0].endswith("_run.bvh") and "loop" not in c[0]] * (a.run_repeat - 1)
     X, Y, G, keep = build(train, ix, swap, True, sgn)
     Xv, Yv, Gv, keepv = build(val, ix, swap, False, sgn)
     print(f"data: {len(clips)} recordings, {len(X)} train / {len(Xv)} val samples, x {X.shape[1]}, y {Y.shape[1]}, g {G.shape[1]} ({time.time() - t0:.0f} s)", flush=True)
@@ -295,6 +300,8 @@ def rollout(model, a, train, val, stats, P, pose0, foot_ix, hist, t0):
                 xb[:, pose0:pose0 + P * 6] = (pose - mx) / sx
                 gb[:, :12] = (pose[:, fsel] - mg) / sg
             pred = model(gb, xb); loss = loss + nn.functional.mse_loss(pred, Yn[idx]); prev = pred
+            if a.rollout_detach and (k + 1) % a.rollout_detach == 0:
+                prev = prev.detach()
         return loss / K
 
     Xn, Yn, Gn, keep = train; Xvn, Yvn, Gvn, keepv = val
@@ -344,10 +351,11 @@ def export(model, stats, names, bvh, a, hist, ntrain, nval, val_names, start_pos
                        "y": "positions P x3, velocities P x3, root velocity x,z (m/s), yaw rate (rad/s), 6 future samples x (pos2, facing2, vel2), 4 contacts (L heel, L ball, R heel, R ball)",
                        "g": "foot velocities 4x3, root velocity 2, path velocity at +0.5 s and +1 s (2+2), facing at +0.5 s and +1 s (2+2), labels now and at +0.5 s"},
             "start_pose": start_pose,
-            "training": {"styles": a.styles.split(",") + (["CMU walks and runs"] if a.cmu else []), "rollout": a.rollout, "samples": ntrain, "val_samples": nval, "val_clips": val_names, "history": hist, "mirrored": True},
+            "training": {"styles": a.styles.split(",") + (["CMU walks and runs"] if a.cmu else []), "kinds": a.kinds or "all", "rollout": a.rollout, "samples": ntrain, "val_samples": nval, "val_clips": val_names, "history": hist, "mirrored": True},
             "data": "100STYLE motion capture (Mason, Starke, Komura, I3D 2022), CC BY 4.0" + ("; CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, free for all uses), BVH conversion by B. Hahne" if a.cmu else ""),
             "license": "Weights derived from CC BY 4.0 data (100STYLE) and the CMU motion capture database (free for all uses): CC BY 4.0, attribute the dataset authors"}
-    (out / "humannet.json").write_text(json.dumps(meta))
+    fin = lambda v: (v if math.isfinite(v) else None) if isinstance(v, float) else {k: fin(x) for k, x in v.items()} if isinstance(v, dict) else [fin(x) for x in v] if isinstance(v, list) else v
+    (out / "humannet.json").write_text(json.dumps(fin(meta), allow_nan=False))
     print(f"exported {off / 1e6:.2f} MB -> {out}", flush=True)
 
 

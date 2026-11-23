@@ -26,19 +26,22 @@ models/Movy-Humans.gguf (humans): Creative Commons Attribution 4.0 (CC BY 4.0)
     https://creativecommons.org/licenses/by/4.0/
     Full legal text: https://creativecommons.org/licenses/by/4.0/legalcode
 
-Why: the weights were trained on the 100STYLE motion capture (styles Neutral and Rushed) released with
+Why: the weights were trained on the 100STYLE motion capture (style Neutral) released with
 
     Ian Mason, Sebastian Starke, Taku Komura. "Real-Time Style Modelling of Human Locomotion via
     Feature-Wise Transformations and Local Motion Phases." Proceedings of the ACM on Computer Graphics and
     Interactive Techniques 5(1) (I3D 2022).
     Data: https://zenodo.org/records/8127870
 
-which its authors distribute under CC BY 4.0. The human weights may be used commercially, with attribution:
-credit the dataset authors above (and this project) when you use or share them.
+which its authors distribute under CC BY 4.0, and on walks, jogs and runs from the CMU Graphics Lab Motion Capture
+Database (http://mocap.cs.cmu.edu, "free for use in research and commercial projects"; the database was created
+with funding from NSF EIA-0196217). The human weights may be used commercially, with attribution: credit the
+dataset authors above (and this project) when you use or share them.
 
 ---------------------------------------------------------------------------------------------------
 The source code in this repository (runtime/, training/, tools/, index.html) is licensed separately under the
 Apache License 2.0 (see LICENSE). The code is free to use commercially; to ship a commercial product with animals,
 retrain the animal network with training/train_mann.py on motion data whose licence allows commercial use.
 
-The animal models in assets/models/ have their own licences, listed in NOTICE.
+The animal models in assets/models/ have their own licences, listed in NOTICE. The human character
+(assets/models/human.glb) is built from MakeHuman's CC0 assets and is CC0 1.0.

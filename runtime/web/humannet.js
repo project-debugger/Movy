@@ -27,10 +27,14 @@ export class NeuralHuman {
     this.names = m.points; this.parents = m.parents; this.rest = m.rest_lengths; this.P = this.names.length;
     this.ix = Object.fromEntries(this.names.map((n, i) => [n, i]));
     this.feet = m.feet.map((n) => this.ix[n]); // L heel (ankle), L ball (toe), R heel, R ball
-    const sp = m.speeds || {};
-    // m/s. Below ~0.95 m/s the network stops stepping and glides in its standing pose, so walks never ask for less
-    // (crouch is the slowest walk); runs: 1.9-2.2 m/s
-    this.speeds = { crouch: 1.0, walk: 1.2, run: 2.2, sprint: 2.4, ...opts.speeds };
+    const sp = m.speeds || {}, cmu = sp.CMU_run !== undefined;
+    // m/s. Networks trained with CMU's runs walk at 1.45 m/s (crouch: the slowest walk) and run at 3.5-3.9; a run asked
+    // for below ~3.3 m/s falls between the recorded jogs and runs and stutters, so runs never ask for less, and a run
+    // starts from a walk, as people break into a run (runFrom: once the body has walked at this speed for a quarter
+    // second, the run starts off the next planted foot, about 1.5 s after setting off; see gaitNow).
+    // Older 100STYLE-only networks: below ~0.95 m/s they glide instead of stepping, runs 1.9-2.2 m/s.
+    this.speeds = cmu ? { crouch: 0.9, walk: 1.45, run: 3.5, sprint: 4.3, ...opts.speeds } : { crouch: 1.0, walk: 1.2, run: 2.2, sprint: 2.4, ...opts.speeds };
+    this.runFrom = opts.runFrom ?? (cmu ? 0.92 * this.speeds.walk : 0); this.runIn = 0;
     this.nL = m.labels.length; this.TS = 6 + this.nL; // path sample: pos 2, facing 2, velocity 2, labels
     // labels each gait asks for: "run" (walk 0 / run 1) and, for networks trained with them, "style:<name>" (the manner of
     // moving: walking is the neutral recording, running the rushed one, so the network never averages a relaxed jog's
@@ -54,7 +58,7 @@ export class NeuralHuman {
     this.hist = []; for (let k = 0; k < 61; k++) this.hist.push({ x, z, yaw, vx: 0, vz: 0, lab: new Array(this.nL).fill(0) });
     this.labS = new Array(this.nL).fill(0);
     this.future = m.future.map(() => ({ x, z, dx: Math.sin(yaw), dz: Math.cos(yaw), vx: 0, vz: 0 }));
-    this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0; this.stillW = 1;
+    this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.runIn = 0; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0; this.stillW = 1;
     this.locks = [0, 1].map(() => ({ on: false, a: [0, 0], t: [0, 0], off: [0, 0], gx: 0, gz: 0, re: null }));
     this.world = this.toWorldPose(); this.plantFeet(this.world, 1 / 60);
     this.prevWorld = this.world; this.prev2World = this.world; this.Wi = new Float32Array(P * 3);
@@ -81,21 +85,41 @@ export class NeuralHuman {
     for (let i = 0; i < W.length; i++) { const a = A[i], b = B[i]; W[i] = h00 * a + h10 * (a - C[i]) + h01 * b + h11 * (b - a); }
     this.render(W, dt);
   }
+  // the gait this step: run and sprint wait for a walking stride first (runFrom), and a half-pushed stick walks
+  gaitNow(dt) {
+    const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.hypot(c.move[0], c.move[1]), g = c.gait || 'walk';
+    const fast = g === 'run' || g === 'sprint';
+    if (!fast || mag < 0.05) { this.runIn = 0; return g; }
+    if (this.runFrom && mag <= 0.6) { this.runIn = 0; return 'walk'; }
+    if (!this.runFrom || this.runIn >= 1) return g;
+    // walking at speed for a quarter second, then the run begins off a planted foot: on the first frame of single
+    // support (one foot's heel and ball down, the other foot off the ground). Begun late in a stance or in double
+    // support the network falls into a stutter between its jog and its run.
+    if (this.runIn >= 0.25) {
+      const on = this.contacts.map((q) => q > 0.5), single = (on[0] && on[1] && !on[2] && !on[3]) || (on[2] && on[3] && !on[0] && !on[1]);
+      if (single && !this.wasSingle) this.runIn = 1;
+      this.wasSingle = single;
+      if (this.runIn >= 1) return g;
+    } else this.wasSingle = true;
+    this.runIn = this.speed >= this.runFrom * this.scale ? this.runIn + dt : 0;
+    return 'walk';
+  }
   desired() {
-    const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1]));
+    const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1])), g = this.gait || c.gait;
     const face = c.face && Math.hypot(c.face[0], c.face[1]) > 1e-3 ? Math.atan2(c.face[0], c.face[1]) : null;
     if (mag < 0.05) return { v: [0, 0], yaw: face ?? this.faceYaw, moving: false };
-    const sp = c.gait === 'walk' || c.gait === 'crouch' ? Math.max(this.speeds.crouch, (this.speeds[c.gait] ?? this.speeds.walk) * Math.max(0.7, mag))
-      : (this.speeds[c.gait] ?? this.speeds.walk) * (mag > 0.6 ? 1 : 0.6);
+    const sp = g === 'walk' || g === 'crouch' ? Math.max(this.speeds.crouch, (this.speeds[g] ?? this.speeds.walk) * Math.max(0.7, mag))
+      : (this.speeds[g] ?? this.speeds.walk) * (mag > 0.6 ? 1 : 0.6);
     const dir = Math.atan2(c.move[0], c.move[1]);
     return { v: [Math.sin(dir) * sp, Math.cos(dir) * sp], yaw: face ?? dir, moving: true };
   }
   step(dt) {
     const net = this.net, m = net.meta, P = this.P, offs = m.offsets, fut = m.future, R = HUMAN_RESPONSE;
     this.clock += dt;
+    this.gait = this.gaitNow(dt);
     const des = this.desired(); this.faceYaw = des.yaw;
     // labels (run, style), eased in so the network can blend a change over a stride; standing keeps the walk's style
-    const gl = this.gaitLabels[this.cmd?.gait] || this.gaitLabels.walk, ease = 1 - Math.exp(-dt / 0.2);
+    const gl = this.gaitLabels[this.gait] || this.gaitLabels.walk, ease = 1 - Math.exp(-dt / 0.2);
     const labT = this.labels.map((n) => (n === 'run' && !des.moving ? 0 : this.cmd?.labels?.[n] ?? (n === 'run' && this.cmd?.run !== undefined ? this.cmd.run : gl[n] ?? 0)));
     for (let l = 0; l < this.nL; l++) this.labS[l] += (labT[l] - this.labS[l]) * ease;
     const labAt = (tAhead, l) => (tAhead <= 0 ? this.labS[l] : lerp(this.labS[l], labT[l], Math.min(1, tAhead / 0.5)));

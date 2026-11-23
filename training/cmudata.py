@@ -105,6 +105,7 @@ class Retarget:
     def __call__(self, b: BVH, stride: int = 2) -> np.ndarray:
         """Global positions [F, 28, 3] (metres, 60 fps for 120 fps input with stride 2) on the 100STYLE skeleton."""
         pos, rot = forward_kinematics(b, scale=UNIT)
+        pos, rot = pos[1:], rot[1:]                     # frame 0 of every file is the T-pose the conversion starts with
         c = {n: i for i, n in enumerate(b.names)}
         pos = level_floor(pos, c)
         pos, rot = pos[::stride], rot[::stride]
@@ -139,6 +140,7 @@ class Retarget:
         acc = {n: [] for n in FOOT_BONES}
         for b in clips:
             pos, _ = forward_kinematics(b, scale=UNIT)
+            pos = pos[1:]
             c = {n: i for i, n in enumerate(b.names)}
             pos = level_floor(pos, c)
             for side in ("Left", "Right"):
@@ -182,9 +184,73 @@ def unslide(pos: np.ndarray, ix: dict, floor_toe: float, fps=60) -> np.ndarray:
     return pos
 
 
-def load_cmu(folder: str | Path, select: str | Path, ref: BVH, ref_pos: np.ndarray, min_frames: int = 45):
+def _gauss(x, sigma):
+    r = int(3 * sigma); k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2); k /= k.sum()
+    pad = np.pad(x, [(r, r)] + [(0, 0)] * (x.ndim - 1), mode="edge")
+    return np.stack([np.convolve(pad[:, i], k, mode="valid") for i in range(x.shape[1])], 1)
+
+
+def loop_run(pos: np.ndarray, ix: dict, seconds: float = 8.0, fps: int = 60):
+    """A long run from a short one. CMU's room holds two or three running strides, too few for a network to learn to
+    keep running on its own (seeded with a recorded run it held speed for half a second, then fell back to a jog): find
+    one gait cycle in the steady part of the clip whose last frame matches its first (pose and joint velocities in the
+    body's frame) and repeat it in place, each copy shifted on by the cycle's stride, easing out the small mismatch
+    over the first frames of each copy. The recording's own start and stop stay around it, so the network also sees
+    a start lead into a long run. None if the clip has no clean steady cycle."""
+    F = len(pos)
+    hip = _gauss(pos[:, ix["Hips"], [0, 2]], 4)
+    across = (pos[:, ix["LeftHip"]] - pos[:, ix["RightHip"]]) + (pos[:, ix["LeftShoulder"]] - pos[:, ix["RightShoulder"]])
+    yaw = np.arctan2(_gauss(across[:, [2]], 10)[:, 0], _gauss(across[:, [0]], 10)[:, 0])
+    v = np.linalg.norm(np.gradient(hip, axis=0), axis=1) * fps
+    top = np.percentile(v, 75)
+    steady = (np.abs(v - top) < 0.15 * top) & (v > 2.0)
+    best = None                                   # longest steady stretch
+    i = 0
+    while i < F:
+        if steady[i]:
+            j = i
+            while j < F and steady[j]:
+                j += 1
+            if best is None or j - i > best[1] - best[0]:
+                best = (i, j)
+            i = j
+        else:
+            i += 1
+    if best is None or best[1] - best[0] < 30:
+        return None
+    a, b = best
+    c, s_ = np.cos(yaw), np.sin(yaw)
+    rel = pos - np.concatenate([hip[:, None, :1], np.zeros((F, 1, 1)), hip[:, None, 1:]], 2)
+    feat = np.stack([c[:, None] * rel[..., 0] + s_[:, None] * rel[..., 2], rel[..., 1], -s_[:, None] * rel[..., 0] + c[:, None] * rel[..., 2]], -1)  # body frame
+    vel = np.gradient(feat, axis=0) * fps
+    cand = None
+    for i in range(a, b):
+        for j in range(i + 28, min(b, i + 62)):
+            d = np.mean(np.linalg.norm(feat[i] - feat[j], axis=-1)) + 0.03 * np.mean(np.linalg.norm(vel[i] - vel[j], axis=-1))
+            if cand is None or d < cand[0]:
+                cand = (d, i, j)
+    if cand is None or cand[0] > 0.05 or abs(np.angle(np.exp(1j * (yaw[cand[2]] - yaw[cand[1]])))) > 0.12:
+        return None
+    _, i, j = cand
+    # the recording up to the cycle (its start: from standing or walking), copies of the cycle, then the rest of the
+    # recording (its stop), each part shifted on by the strides inserted before it
+    L, n = j - i, max(1, int(np.ceil(seconds * fps / (j - i))))
+    stride = np.array([(hip[j] - hip[i])[0], 0.0, (hip[j] - hip[i])[1]])
+    out = [pos[:i]]
+    for k in range(n):
+        cyc = pos[i:j] + stride * k
+        if k:
+            d = (pos[j] + stride * (k - 1)) - cyc[0]            # where the last copy would have gone on, vs this copy
+            cyc = cyc + d[None] * np.clip(1 - np.arange(L) / 10, 0, 1)[:, None, None]
+        out.append(cyc)
+    out.append(pos[j:] + stride * (n - 1))
+    return np.concatenate(out)
+
+
+def load_cmu(folder: str | Path, select: str | Path, ref: BVH, ref_pos: np.ndarray, min_frames: int = 45, loops: float = 0.0):
     """[(clip name, BVH (for names), global positions [F, 28, 3])] retargeted to the 100STYLE skeleton.
-    `select`: a TSV of <path relative to folder>\t<walk|run>\t<description>."""
+    `select`: a TSV of <path relative to folder>\t<walk|run>\t<description>. loops: also add each run's steady gait
+    cycle chained into a run of this many seconds (loop_run), named ...loop_run.bvh."""
     root = Path(folder)
     rows = [l.split("\t") for l in Path(select).read_text().splitlines() if l.strip()]
     rt = Retarget(ref, ref_pos)
@@ -202,4 +268,12 @@ def load_cmu(folder: str | Path, select: str | Path, ref: BVH, ref_pos: np.ndarr
             dropped.append((path, f"hip {hip:.2f} m, flight {flight:.2f}")); continue
         clips.append((f"CMU_{Path(path).stem}_{gait}.bvh", ref, pos))
     rt.dropped = dropped
+    if loops:
+        for name, _, pos in list(clips):
+            if name.endswith("_run.bvh"):
+                lp = loop_run(pos, rt.ix, loops)
+                # seams that still jerk (they repeat every cycle, so they show in the 99th percentile of the frames'
+                # largest joint acceleration: over 600 m/s^2, where footfalls reach 300-400) are not used
+                if lp is not None and np.percentile(np.linalg.norm(np.diff(lp, 2, axis=0), axis=2).max(1), 99) * 3600 < 600:
+                    clips.append((name.replace("_run.bvh", "loop_run.bvh"), ref, lp))
     return clips, rt
