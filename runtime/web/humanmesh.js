@@ -20,8 +20,10 @@ export async function loadHumanModel(THREE, fetchBuffer, file = 'assets/models/h
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// relaxed hand: curl (degrees) of the three joints of each finger
+// relaxed hand: curl (degrees) of the three joints of each finger; GRIP: how much more a runner's loosely closed
+// hand curls (blended in with speed)
 const CURL = { index: [14, 22, 12], middle: [18, 26, 14], ring: [22, 30, 16], pinky: [26, 32, 18], thumb: [4, 10, 8] };
+const GRIP = { index: [30, 38, 22], middle: [34, 42, 24], ring: [36, 44, 26], pinky: [38, 44, 26], thumb: [10, 18, 10] };
 
 export class HumanRig {
   constructor(THREE, gltf, parent, ix, standPose) {
@@ -73,6 +75,7 @@ export class HumanRig {
         const n = `${f}_0${k + 1}_${sd}`; if (!this.b[n]) continue;
         const axis = new T.Vector3().crossVectors(this.restDir[n], f === 'thumb' ? palm.clone().add(across.clone().normalize().multiplyScalar(sd === 'l' ? -0.5 : 0.5)) : palm).normalize();
         this.curl[n] = new T.Quaternion().setFromAxisAngle(axis, (deg[k] * Math.PI) / 180);
+        (this.grip ||= {})[n] = { axis, a: (deg[k] * Math.PI) / 180, b: ((deg[k] + GRIP[f][k]) * Math.PI) / 180 };
       }
     }
     this.pelvisFromHips = this.head.pelvis.clone().sub(this.head.thigh_l.clone().add(this.head.thigh_r).multiplyScalar(0.5));
@@ -115,12 +118,22 @@ export class HumanRig {
     m.normalize().multiplyScalar(k); const f = fb.clone().addScaledVector(d, -fb.dot(d) / dl).normalize().multiplyScalar(1 - k);
     return out.copy(m).add(f).normalize();
   }
-  // W: world positions [P*3] (after foot planting); look: { yaw, pitch } head glance (radians)
-  pose(W, look) {
+  // W: world positions [P*3] (after foot planting); look: { yaw, pitch } head glance (radians); grip 0 (relaxed) - 1 (running)
+  pose(W, look, grip = 0) {
+    if (Math.abs(grip - (this.gripNow ?? 0)) > 0.01) {
+      this.gripNow = grip;
+      for (const [n, g] of Object.entries(this.grip)) this.curl[n].setFromAxisAngle(g.axis, g.a + (g.b - g.a) * grip);
+    }
     const T = this.T, ix = this.ix, b = this.b, qW = this.qW, t = this.tmp;
     this.defs = this.defs || this.relDefs();
     const G = (n) => new T.Vector3(W[ix[n] * 3], W[ix[n] * 3 + 1], W[ix[n] * 3 + 2]);
     for (const n of ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'clavicle_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r']) this.rel(n, G, qW[n]);
+    // the recorded walkers watch the floor ahead (the head tips 20-30 degrees down at a walk): a downward gaze beyond
+    // ~7 degrees is mostly taken back, so the character looks ahead
+    {
+      const f = t[0].set(0, 0, 1).applyQuaternion(qW.head), el = Math.asin(Math.max(-1, Math.min(1, f.y))), lim = -0.12;
+      if (el < lim) { const side = t[1].set(1, 0, 0).applyQuaternion(qW.head); qW.head.premultiply(this.q1.setFromAxisAngle(side, -0.8 * (el - lim))); }
+    }
     if (look && (look.yaw || look.pitch)) {
       const up = t[0].set(0, 1, 0).applyQuaternion(qW.head), side = t[1].set(1, 0, 0).applyQuaternion(qW.head);
       qW.head.premultiply(this.q1.setFromAxisAngle(up, look.yaw || 0)).premultiply(this.q2.setFromAxisAngle(side, look.pitch || 0));

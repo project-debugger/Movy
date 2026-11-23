@@ -132,8 +132,41 @@ class Retarget:
                 # difference of the two skeletons' resting pitch (CMU's ball joint sits higher on the foot)
                 side = _unit(np.cross(d, np.array([0.0, 1.0, 0.0])))
                 d = _rodrigues(d, side, self.pitch[n] - self.cmu_pitch[n])
+            elif n in getattr(self, "spine_off", {}):
+                # the two skeletons place spine and neck points differently (CMU's neck and head lean 10-25 degrees
+                # off 100STYLE's for the same posture): turn each segment in the body's sagittal plane by the
+                # difference of their median angles, so only the motion carries over
+                d = _rodrigues(d, _unit(np.cross(np.array([0.0, 1.0, 0.0]), self._fwd(src))), self.spine_off[n])
             out[:, j] = out[:, p] + d * self.length[j]
         return out
+
+    SPINE = ["Chest", "Chest2", "Chest3", "Chest4", "Neck", "Head", "HeadEnd"]
+
+    def _fwd(self, src):
+        across = src["LeftHip"] - src["RightHip"]; across = across * np.array([1.0, 0.0, 1.0])
+        return _unit(np.cross(across, np.array([0.0, 1.0, 0.0])))
+
+    def sagittal(self, pos, names_pos=None):
+        """Median forward lean (radians) of each spine / neck segment of positions [F, 28, 3] on this skeleton."""
+        ix = self.ix; G = {n: pos[:, ix[n]] for n in self.names}
+        f = self._fwd(G); up = np.array([0.0, 1.0, 0.0]); out = {}
+        for n in self.SPINE:
+            d = G[n] - G[self.names[self.parents[ix[n]]]]
+            out[n] = float(np.median(np.arctan2(np.sum(d * f, 1), d @ up)))
+        return out
+
+    def calibrate_spine(self, walks, ref_pos):
+        """Spine / neck angle offsets from CMU walks (retargeted without them) to 100STYLE's walking, both taken from
+        frames walking at 0.9-1.9 m/s."""
+        def walking(pos):
+            v = np.linalg.norm(np.diff(pos[:, 0, [0, 2]], axis=0, prepend=pos[:1, 0, [0, 2]]), axis=1) * 60
+            v = np.convolve(v, np.ones(15) / 15, mode="same")
+            return pos[(v > 0.9) & (v < 1.9)]
+        self.spine_off = {}
+        cmu = self.sagittal(np.concatenate([walking(self(b)) for b in walks]))
+        ref = self.sagittal(walking(ref_pos))
+        self.spine_off = {n: ref[n] - cmu[n] for n in self.SPINE}
+        return self.spine_off
 
     def calibrate(self, clips):
         """CMU's resting foot pitch, from the flat-footed frames of the given BVHs (walks)."""
@@ -256,6 +289,7 @@ def load_cmu(folder: str | Path, select: str | Path, ref: BVH, ref_pos: np.ndarr
     rt = Retarget(ref, ref_pos)
     bvhs = [(r[0], r[1], load_bvh(root / r[0])) for r in rows if (root / r[0]).exists()]
     rt.calibrate([b for _, g, b in bvhs if g == "walk"][:40])
+    rt.calibrate_spine([b for _, g, b in bvhs if g == "walk"], ref_pos)
     clips, dropped = [], []
     for path, gait, b in bvhs:
         if len(b.frames) // 2 < min_frames:

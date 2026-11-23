@@ -28,13 +28,15 @@ export class NeuralHuman {
     this.ix = Object.fromEntries(this.names.map((n, i) => [n, i]));
     this.feet = m.feet.map((n) => this.ix[n]); // L heel (ankle), L ball (toe), R heel, R ball
     const sp = m.speeds || {}, cmu = sp.CMU_run !== undefined;
-    // m/s. Networks trained with CMU's runs walk at 1.45 m/s (crouch: the slowest walk) and run at 3.5-3.9; a run asked
+    // m/s. Networks trained with CMU's runs walk at 1.6 m/s (~1.45 reached; crouch: the slowest walk, below ~1.2 m/s the network
+    // stutters or glides) and run at 3.5-3.9; a run asked
     // for below ~3.3 m/s falls between the recorded jogs and runs and stutters, so runs never ask for less, and a run
     // starts from a walk, as people break into a run (runFrom: once the body has walked at this speed for a quarter
-    // second, the run starts off the next planted foot, about 1.5 s after setting off; see gaitNow).
+    // second (averaged speed), the run starts off the next planted foot, about 1.5 s after setting off; see gaitNow).
     // Older 100STYLE-only networks: below ~0.95 m/s they glide instead of stepping, runs 1.9-2.2 m/s.
-    this.speeds = cmu ? { crouch: 0.9, walk: 1.45, run: 3.5, sprint: 4.3, ...opts.speeds } : { crouch: 1.0, walk: 1.2, run: 2.2, sprint: 2.4, ...opts.speeds };
-    this.runFrom = opts.runFrom ?? (cmu ? 0.92 * this.speeds.walk : 0); this.runIn = 0;
+    this.speeds = cmu ? { crouch: 1.25, walk: 1.6, run: 3.5, sprint: 4.3, ...opts.speeds } : { crouch: 1.0, walk: 1.2, run: 2.2, sprint: 2.4, ...opts.speeds };
+    this.runFrom = opts.runFrom ?? (cmu ? 0.8 * this.speeds.walk : 0); this.runIn = 0;
+    this.footRoot = opts.footRoot ?? (cmu ? 0.4 : 0); this.runTurn = opts.runTurn ?? (cmu ? 3 : 0);
     this.nL = m.labels.length; this.TS = 6 + this.nL; // path sample: pos 2, facing 2, velocity 2, labels
     // labels each gait asks for: "run" (walk 0 / run 1) and, for networks trained with them, "style:<name>" (the manner of
     // moving: walking is the neutral recording, running the rushed one, so the network never averages a relaxed jog's
@@ -58,7 +60,7 @@ export class NeuralHuman {
     this.hist = []; for (let k = 0; k < 61; k++) this.hist.push({ x, z, yaw, vx: 0, vz: 0, lab: new Array(this.nL).fill(0) });
     this.labS = new Array(this.nL).fill(0);
     this.future = m.future.map(() => ({ x, z, dx: Math.sin(yaw), dz: Math.cos(yaw), vx: 0, vz: 0 }));
-    this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.runIn = 0; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0; this.stillW = 1;
+    this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.runIn = 0; this.speedAvg = 0; this.footCorr = [0, 0]; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0; this.stillW = 1;
     this.locks = [0, 1].map(() => ({ on: false, a: [0, 0], t: [0, 0], off: [0, 0], gx: 0, gz: 0, re: null }));
     this.world = this.toWorldPose(); this.plantFeet(this.world, 1 / 60);
     this.prevWorld = this.world; this.prev2World = this.world; this.Wi = new Float32Array(P * 3);
@@ -87,22 +89,45 @@ export class NeuralHuman {
   }
   // the gait this step: run and sprint wait for a walking stride first (runFrom), and a half-pushed stick walks
   gaitNow(dt) {
+    // speed averaged over ~0.35 s (walking speed rises and falls 20-30% within each step)
+    this.speedAvg = (this.speedAvg ?? 0) + (this.speed - (this.speedAvg ?? 0)) * (1 - Math.exp(-dt / 0.35));
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.hypot(c.move[0], c.move[1]), g = c.gait || 'walk';
     const fast = g === 'run' || g === 'sprint';
     if (!fast || mag < 0.05) { this.runIn = 0; return g; }
     if (this.runFrom && mag <= 0.6) { this.runIn = 0; return 'walk'; }
-    if (!this.runFrom || this.runIn >= 1) return g;
+    if (!this.runFrom) return g;
+    if (this.runIn >= 1) {
+      // a run that slips into the stutter (its speed, averaged over ~0.4 s, under 75% of the run's for 0.3 s) is entered
+      // again off the next planted foot
+      this.slip = this.speedAvg < 0.75 * this.speeds[g] * this.scale ? (this.slip || 0) + dt : 0;
+      if (this.slip > 0.3) { this.runIn = 0.25; this.slip = 0; this.wasSingle = true; }
+      else return g;
+    }
     // walking at speed for a quarter second, then the run begins off a planted foot: on the first frame of single
     // support (one foot's heel and ball down, the other foot off the ground). Begun late in a stance or in double
     // support the network falls into a stutter between its jog and its run.
     if (this.runIn >= 0.25) {
       const on = this.contacts.map((q) => q > 0.5), single = (on[0] && on[1] && !on[2] && !on[3]) || (on[2] && on[3] && !on[0] && !on[1]);
-      if (single && !this.wasSingle) this.runIn = 1;
+      if (single && !this.wasSingle) { this.runIn = 1; this.speedAvg = this.speeds[g] * this.scale; this.enterRun(g); }
       this.wasSingle = single;
       if (this.runIn >= 1) return g;
     } else this.wasSingle = true;
-    this.runIn = this.speed >= this.runFrom * this.scale ? this.runIn + dt : 0;
+    this.runIn = this.speedAvg >= this.runFrom * this.scale ? this.runIn + dt : 0;
     return 'walk';
+  }
+  // Entering a run: the network has learnt to keep running (from runs it has seen at speed) far better than to break
+  // into one from a walk (only a few recordings do), and started from walking it often falls into a stutter between its
+  // jog and its run. So on the step the run begins, its memory of the last second (the path it reads as its own
+  // momentum: positions, velocities, gait label) becomes that of a run at the asked speed in the facing direction;
+  // the pose itself is left alone, and the network takes it from the walking pose into its run within a stride.
+  enterRun(g) {
+    const v = this.speeds[g] ?? this.speeds.run, f = [Math.sin(this.yaw), Math.cos(this.yaw)], n = this.hist.length;
+    for (let k = 0; k < n; k++) {
+      const age = (n - 1 - k) / 60, e = this.hist[k];
+      e.x = this.pos[0] - f[0] * v * age; e.z = this.pos[1] - f[1] * v * age; e.yaw = this.yaw; e.vx = f[0] * v; e.vz = f[1] * v;
+      e.lab = this.labels.map((l) => (l === 'run' ? 1 : 0));
+    }
+    this.rootVel = [f[0] * v, f[1] * v]; this.labS = this.labels.map((l) => (l === 'run' ? 1 : this.labS[this.labels.indexOf(l)]));
   }
   desired() {
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1])), g = this.gait || c.gait;
@@ -110,12 +135,18 @@ export class NeuralHuman {
     if (mag < 0.05) return { v: [0, 0], yaw: face ?? this.faceYaw, moving: false };
     const sp = g === 'walk' || g === 'crouch' ? Math.max(this.speeds.crouch, (this.speeds[g] ?? this.speeds.walk) * Math.max(0.7, mag))
       : (this.speeds[g] ?? this.speeds.walk) * (mag > 0.6 ? 1 : 0.6);
-    const dir = Math.atan2(c.move[0], c.move[1]);
+    let dir = Math.atan2(c.move[0], c.move[1]);
+    // running, the path's direction turns at a limited rate (runTurn rad/s: at 3.5 m/s a curve of ~1.2 m radius), as a
+    // runner curves through a turn; asked to turn on the spot at speed the network loses its run
+    if ((g === 'run' || g === 'sprint') && this.runTurn && !face) {
+      const cur = this.runDir ?? this.yaw, d = wrapA(dir - cur), mx = this.runTurn * (this.dtStep || 1 / 60);
+      dir = cur + clamp(d, -mx, mx); this.runDir = dir;
+    } else this.runDir = undefined;
     return { v: [Math.sin(dir) * sp, Math.cos(dir) * sp], yaw: face ?? dir, moving: true };
   }
   step(dt) {
     const net = this.net, m = net.meta, P = this.P, offs = m.offsets, fut = m.future, R = HUMAN_RESPONSE;
-    this.clock += dt;
+    this.clock += dt; this.dtStep = dt;
     this.gait = this.gaitNow(dt);
     const des = this.desired(); this.faceYaw = des.yaw;
     // labels (run, style), eased in so the network can blend a change over a stride; standing keeps the walk's style
@@ -210,9 +241,34 @@ export class NeuralHuman {
       if (d < 1e-6) continue;
       nP[j * 3] = nP[p * 3] + dx / d * L; nP[j * 3 + 1] = nP[p * 3 + 1] + dy / d * L; nP[j * 3 + 2] = nP[p * 3 + 2] + dz / d * L;
     }
+    // root motion from the feet: the network predicts the body's motion and the pose separately, and the two do not
+    // quite agree (walking, the body glided on at 0.43 m/s over a planted foot, which then re-stepped 2.5 times a second).
+    // Part of how far the planted heel and ball would slide this step (weighted by contact; footRoot, 0.4) is taken off
+    // the body's motion and fed back to the network as its own: 0.25 m/s, 1.9 re-steps a second. Taking all of it
+    // slows the walk to the legs' pace and unsettles the network (it then sees itself slower than it stepped).
+    let fvx = wvx, fvz = wvz;
+    // (only moving forward at a walk's pace or faster: slow walks and side or back steps rely on feet that shift under
+    // the body, and lose most of their motion to it)
+    const kf = (globalThis.MOVY_FOOT_ROOT ?? this.footRoot) * (this.cmd?.face ? 0 : clamp((this.speedAvg - 1.1 * this.scale) / (0.4 * this.scale), 0, 1));
+    if (kf > 0) {
+      let sx = 0, sz = 0, sw = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = clamp((this.contacts[k] - 0.5) / 0.4, 0, 1); if (w <= 0) continue;
+        const j = this.feet[k] * 3, ox = oldPos[0] + oc * this.pose[j] + os * this.pose[j + 2], oz = oldPos[1] - os * this.pose[j] + oc * this.pose[j + 2];
+        const nx = this.pos[0] + c1 * nP[j] + s1 * nP[j + 2], nz = this.pos[1] - s1 * nP[j] + c1 * nP[j + 2];
+        sx += w * (nx - ox); sz += w * (nz - oz); sw += w;
+      }
+      // the slide as a velocity (m/s), capped and smoothed over ~0.08 s so contact changes do not jolt the body
+      let cx = 0, cz = 0;
+      if (sw > 0) { const k = kf * Math.min(1, sw); cx = k * sx / sw / dt; cz = k * sz / sw / dt; const cm = Math.hypot(cx, cz), cap = 0.8 * this.scale; if (cm > cap) { cx *= cap / cm; cz *= cap / cm; } }
+      const cs = this.footCorr || (this.footCorr = [0, 0]), e = 1 - Math.exp(-dt / 0.08);
+      cs[0] += (cx - cs[0]) * e; cs[1] += (cz - cs[1]) * e;
+      this.pos[0] -= cs[0] * dt; this.pos[1] -= cs[1] * dt; fvx -= cs[0]; fvz -= cs[1];
+      if (!globalThis.MOVY_FOOT_ROOT_RENDER_ONLY) this.rootVel = [fvx, fvz];
+    }
     this.pose = nP; this.vel = nV;
-    this.hist.push({ x: this.pos[0], z: this.pos[1], yaw: this.yaw, vx: wvx, vz: wvz, lab: this.labS.slice() }); if (this.hist.length > 61) this.hist.shift();
-    this.speed = Math.hypot(wvx, wvz) * this.scale;
+    this.hist.push({ x: this.pos[0], z: this.pos[1], yaw: this.yaw, vx: fvx, vz: fvz, lab: this.labS.slice() }); if (this.hist.length > 61) this.hist.shift();
+    this.speed = Math.hypot(fvx, fvz) * this.scale;
     const w = this.toWorldPose(); this.alive(w, dt, des);
     this.world = this.plantFeet(w, dt);
   }
@@ -384,7 +440,11 @@ export class NeuralHuman {
     m.bind(new T.Skeleton(bones)); this.root.add(m); this.torso = { mesh: m, bones };
   }
   render(W) {
-    if (this.rig) { this.rig.pose(W, this.glance); return; }
+    if (this.rig) {
+      // hands close loosely as the body speeds up into a run
+      this.grip = (this.grip ?? 0) + (clamp(((this.speedAvg ?? 0) / this.scale - 1.8) / 1.2, 0, 1) - (this.grip ?? 0)) * 0.05;
+      this.rig.pose(W, this.glance, this.grip); return;
+    }
     const T = this.tmp, S = this.scale, V = (j, out) => out.set(W[j * 3], W[j * 3 + 1], W[j * 3 + 2]);
     const blob = (o, p, fwd, up, rx, ry, rz) => { // ellipsoid at p: z along fwd, y along up (uses T.x, T.y, T.z, T.m)
       T.z.copy(fwd).normalize(); T.x.crossVectors(up, T.z).normalize(); T.y.crossVectors(T.z, T.x); T.m.makeBasis(T.x, T.y, T.z);

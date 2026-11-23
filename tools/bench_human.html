@@ -6,8 +6,9 @@
 <script type="importmap">{ "imports": { "three": "../runtime/web/vendor/three/three.module.min.js", "three/addons/": "../runtime/web/vendor/three/addons/" } }</script>
 <script type="module">
 // Headless check of the human network (run by tools/bench.mjs --page tools/bench_human.html --animals human):
-// per requested speed, the speed reached, flight time (both feet off the ground: running), planted-foot sliding and
-// joint jerk; then a 90 degree turn, a stop, and strafing / walking backwards with a fixed facing.
+// per gait (crouch, walk, run, sprint: the controller's own speeds, a run starting from a standstill) and per requested
+// walking speed, the speed reached and how steady it is (sd), flight time (both feet off the ground: running),
+// planted-foot sliding and joint jerk; then a 90 degree turn, a stop, and strafing / walking backwards with a fixed facing.
 import * as THREE from 'three';
 const q = new URLSearchParams(location.search), rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/Movy-Humans.gguf', hz = +(q.get('hz') || 60);
 if (q.get('maxlag')) globalThis.MOVY_HUMAN_MAXLAG = +q.get('maxlag');
@@ -40,16 +41,25 @@ try {
   const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
   const mean = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
   const gaits = [];
-  for (const v of (q.get('speeds') || '1.0,1.2,1.4,2.2,2.4').split(',').map(Number)) {
+  const sd = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
+  for (const g of ['crouch', 'walk', 'run', 'sprint']) {
+    tp(); const j0 = stepJ.length, sp = [], flight = [], slide = [];
+    run({ move: [0, 1], gait: g }, 9, (t, dt, W, Wp) => {
+      if (t < 4) return; sp.push(h.speed); flight.push(h.contacts.every((c) => c < 0.5) ? 1 : 0);
+      if (Wp) feet.forEach((j, k) => { if (h.contacts[k] > 0.9) slide.push(Math.hypot(W[j * 3] - Wp[j * 3], W[j * 3 + 2] - Wp[j * 3 + 2]) / dt); });
+    });
+    gaits.push({ gait: g, asked: h.speeds[g], speed: +med(sp).toFixed(2), sd: +sd(sp).toFixed(2), flight: +mean(flight).toFixed(2), slide: +mean(slide).toFixed(3), stepjerk: +mean(stepJ.slice(j0 + 240)).toFixed(0) });
+  }
+  for (const v of (q.get('speeds') || '0.9,1.2,1.5,1.8').split(',').map(Number)) {
     tp(); h.speeds.custom = v; const j0 = stepJ.length;
     run({ move: [0, 0], gait: 'walk' }, 1);
     const sp = [], flight = [], slide = [];
-    run({ move: [0, 1], gait: 'custom', run: v > 1.6 ? 1 : 0 }, 6, (t, dt, W, Wp) => {
+    run({ move: [0, 1], gait: 'custom', run: v > 2.6 ? 1 : 0 }, 6, (t, dt, W, Wp) => {
       if (t < 2) return; sp.push(h.speed);
       flight.push(h.contacts.every((c) => c < 0.5) ? 1 : 0);
       if (Wp) feet.forEach((j, k) => { if (h.contacts[k] > 0.9) slide.push(Math.hypot(W[j * 3] - Wp[j * 3], W[j * 3 + 2] - Wp[j * 3 + 2]) / dt); });
     });
-    gaits.push({ asked: v, speed: +med(sp).toFixed(2), flight: +mean(flight).toFixed(2), slide: +mean(slide).toFixed(3), stepjerk: +mean(stepJ.slice(j0 + 120)).toFixed(0) });
+    gaits.push({ asked: v, speed: +med(sp).toFixed(2), sd: +sd(sp).toFixed(2), flight: +mean(flight).toFixed(2), slide: +mean(slide).toFixed(3), stepjerk: +mean(stepJ.slice(j0 + 120)).toFixed(0) });
   }
   // slowing down from a walk: does it keep stepping below the speed it starts from?
   const slow = [];

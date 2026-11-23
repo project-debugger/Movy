@@ -2,17 +2,18 @@
 
 **Tiny neural locomotion for games.** Two small motion networks, one for animals and one for humans, that turn a
 joystick direction and a gait into natural walking, trotting, galloping, running, strafing, leaping, lying down and
-rearing up, one frame at a time, on the CPU. Each model is a single 0.34 MB file (8-bit weights). No GPU, no
-animation clips, no engine plug-in: a few hundred lines of JavaScript per body type.
+rearing up, one frame at a time, on the CPU. Each model is a single file of half a megabyte or less (8-bit weights).
+No GPU, no animation clips, no engine plug-in: a few hundred lines of JavaScript per body type.
 
 ![Six animals driven by the same Movy network: horse, tiger, dog, elephant, fox, wolf](docs/images/animals.png)
 
 *Every pose above comes from the same animal network, running live in the demo: horse, tiger, dog, elephant, fox and
 wolf. Each is a realistic skinned model whose bones follow the network's joints.*
 
-![The human network: walking (left) and running (right)](docs/images/human.jpg)
+![The human network standing, walking and running a realistic character](docs/images/human.jpg)
 
-*The human network standing, walking and running, on the built-in body (no character asset needed).*
+*The human network standing, walking (1.4 m/s) and running (3.6 m/s), driving a realistic character built from
+MakeHuman's public-domain (CC0) assets. Without the character file it falls back to a body built from shapes.*
 
 ## Try it
 
@@ -27,7 +28,8 @@ jaguar, rabbit). Add `?animal=horse` or `?animal=human` to the address to start 
 and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Run, Strafe).
 
 - **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
-- **Human**: `WASD` walk, `Shift` run, hold `C` to strafe (keep facing where the camera looks, so
+- **Human**: `WASD` walk, `Shift` run (from a standstill it walks a few steps and breaks into the run off a planted
+  foot, about 1.5 s after setting off, as people do), hold `C` to strafe (keep facing where the camera looks, so
   `A`/`D` side-step and `S` walks backwards).
 - Drag to turn the camera, wheel to zoom.
 
@@ -38,16 +40,17 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 | Path | What it is |
 |---|---|
 | `models/Movy-Animals.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
-| `models/Movy-Humans.gguf` | The human model: 0.42 M weights, same format, 0.45 MB |
+| `models/Movy-Humans.gguf` | The human model: 0.52 M weights, same format, 0.55 MB |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
-| `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run, facing separate from travel for strafing, smooth stops, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and a clothed body built from shapes (skinned torso, lathe-turned limbs) |
+| `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run / sprint, runs that start off a planted foot, facing separate from travel for strafing, smooth stops, root motion kept honest by the planted feet, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and, without a character file, a clothed body built from shapes |
+| `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, hands rest in a relaxed curl and close as it runs |
 | `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, muscles that tense in their bellies (not whole limbs) with load, joint bend and effort, breathing, a belly that sways under its own weight |
 | `runtime/web/rabbitgait.js` | The rabbit's own gait (hop-walk and half-bound) for legs and back, steered by the network |
 | `runtime/web/animals.js` | Per-species proportions, speeds and styles (also draws a simple primitive body when no model is loaded) |
 | `runtime/web/gguf.js` | GGUF reader (float16 and int8 tensors, about 50 lines) |
 | `runtime/web/wasm/` | Source of the SIMD kernel (`mix_simd.wat`) and the script that rebuilds the embedded module |
-| `assets/models/` | 10 rigged animal models (glTF, 0.2–1.9 MB each), Creative Commons, credited in [NOTICE](NOTICE) |
-| `training/` | Everything to retrain both models from the raw motion capture and pack them |
+| `assets/models/` | 10 rigged animal models (glTF, 0.2–1.9 MB each), Creative Commons, credited in [NOTICE](NOTICE), and `human.glb`: a young man in a t-shirt, jeans and sneakers (2.9 MB, 17.5 k vertices, 53 bones), built from MakeHuman's CC0 assets by `tools/make_human_model.py` |
+| `training/` | Everything to retrain both models from the raw motion capture and pack them (`cmudata.py`: CMU walks and runs retargeted onto the human skeleton) |
 | `tools/` | Headless benchmarks and checks (cost, smoothness, foot sliding, responsiveness, JS/PyTorch parity), a frame capturer and a CPU profiler |
 | `index.html` | The playable demo |
 
@@ -59,6 +62,7 @@ import { readMovyNet } from './runtime/web/gguf.js';
 import { DogNet, NeuralAnimal } from './runtime/web/animalnet.js';
 import { NeuralHuman } from './runtime/web/humannet.js';
 import { loadAnimalModel } from './runtime/web/animalmesh.js';
+import { loadHumanModel } from './runtime/web/humanmesh.js';
 
 const load = async (url) => { const { meta, buffer } = readMovyNet(await (await fetch(url)).arrayBuffer()); return new DogNet(meta, buffer); };
 const animalNet = await load('models/Movy-Animals.gguf');             // one network, shared by every animal
@@ -67,11 +71,12 @@ const humanNet = await load('models/Movy-Humans.gguf');               // one net
 const fetchBuffer = async (p) => (await fetch(p)).arrayBuffer();
 const model = await loadAnimalModel(THREE, 'wolf', fetchBuffer);  // or null for a simple primitive body
 const wolf = new NeuralAnimal(THREE, scene, 'wolf', animalNet, model);
-const person = new NeuralHuman(THREE, scene, humanNet);
+const body = await loadHumanModel(THREE, fetchBuffer);            // assets/models/human.glb (or leave it out: a body built from shapes)
+const person = new NeuralHuman(THREE, scene, humanNet, { model: body });
 
 // every frame: world-space direction (x, z), a gait, an optional one-shot action (animals) or facing (humans)
 wolf.update({ move: [0, 1], gait: 'run', action: null }, dt);    // gaits 'walk' | 'run' | 'sprint'; actions 'jump', 'sit', 'block' (rear up)
-person.update({ move: [1, 0], gait: 'walk', face: [0, 1] }, dt);  // gaits 'walk' | 'run'; face: null = face the travel direction
+person.update({ move: [1, 0], gait: 'walk', face: [0, 1] }, dt);  // gaits 'crouch' (slow walk) | 'walk' | 'run' | 'sprint'; face: null = face the travel direction
 wolf.speed; person.speed;          // current ground speed, m/s
 wolf.worldXZ(); person.worldXZ();  // position, for your camera
 ```
@@ -84,7 +89,8 @@ hip height, and the names of its pelvis, spine, neck, head, four leg chains and 
 
 Both networks are **mode-adaptive neural networks** (after Zhang, Starke, Komura and Saito, *Mode-Adaptive Neural
 Networks for Quadruped Motion Control*, SIGGRAPH 2018), trained from scratch in this project: the animal one on the
-authors' dog motion capture, the human one on the 100STYLE human motion capture (Mason, Starke and Komura, I3D 2022).
+authors' dog motion capture, the human one on the 100STYLE human motion capture (Mason, Starke and Komura, I3D 2022)
+and walks and runs from the CMU Graphics Lab Motion Capture Database.
 
 ```
 joystick ─► desired path (spring, 1 s ahead) ─┐
@@ -110,6 +116,16 @@ current pose + joint velocities ──────────────┘   
 - **Runtime extras** (not learned): inputs clamped to 8 standard deviations so harsh input can't make the network
   diverge; bone lengths restored every step; planted paws and feet pinned until they fall 20 cm behind the network's
   (animals, at the recorded dog's size, scaled with the body) / 10 cm (humans); the player path's spring half-life is 0.08 s for animals and 0.16 s for humans.
+- **Human running** comes from CMU's motion capture, retargeted onto the 100STYLE skeleton (`training/cmudata.py`:
+  bones point where CMU's do at 100STYLE's lengths, feet keep their pitch, spine and neck angles are calibrated
+  between the two marker sets, tilted floors levelled, planted feet unslid, the T-pose each file starts with dropped).
+  CMU's room holds two or three running strides, too few for a network to learn to keep running on its own: each
+  run's steady gait cycle is found (a cycle whose last frame matches its first) and repeated in place into an 8 s run,
+  between the recording's own start and stop. A last training phase feeds the network its own predictions for 30
+  frames at a time, so it learns to stay on its feet in its own loop. The network keeps a run going far better than it
+  breaks into one, so the controller starts a run off a planted foot once the body walks at speed, telling the
+  network on that step that it has been running for the last second; a run that still slips is re-entered the same
+  way, and a running path turns at 3 rad/s (a curve, not a pivot).
 - **Other species**: the dog's motion is re-proportioned to each body (leg lengths measured on the model)
   and time-scaled by size, so big animals step more slowly. Per-species styles sit on top: elephants never gallop,
   horses run faster, cats and foxes step quicker, and horses, elephants and bears keep a stiffer back and shoulder
@@ -137,6 +153,10 @@ current pose + joint velocities ──────────────┘   
   loose at the tip, and the body's acceleration pushes it the other way: tails lag turns, whip and bob with the
   stride instead of moving like a rigid handle.
 - **Soft IK.** The human legs never ask for a fully straight knee (the solution snaps there); the target is eased in.
+- **Feet that carry the body.** The human network predicts its body's motion and its pose separately, and walking the
+  two disagree a little: the body glided on at 0.43 m/s over a planted foot. Part of that glide (40%, walking forward
+  at pace or running) is taken off the body's motion and fed back to the network as its own; more slows the walk to
+  the legs' pace and unsettles the network.
 - **Human stops, turns and idle.** The human network brakes from a walk in a quarter of a second and then never quite
   stops (it creeps on at 0.13-0.18 m/s); with no input the body follows its own critically damped stop instead (about
   0.75 s from a walk, one or two steps) and then stays put. In sharp turns the network turns the body on planted
@@ -168,8 +188,8 @@ same machine, run back to back:
 
 The rig's speed-up does not change what it computes (bone positions match the version before it to 1e-12 m over the
 whole script): it reads world matrices it has just computed instead of re-walking the hierarchy, and skins each paw's
-sole points with one matrix per bone instead of one per vertex. The human, with its body, costs 0.11–0.14 ms
-per frame.
+sole points with one matrix per bone instead of one per vertex. The human network and controller cost 0.21 ms per
+frame; posing the 53-bone character adds about 0.25 ms (the demo's readout: 0.45–0.5 ms for both, headless).
 
 ## Model cards
 
@@ -199,16 +219,16 @@ not just the loss: `node tools/capture.mjs` renders frames from the demo.
 
 | | |
 |---|---|
-| **Model** | `Movy-Humans` v2, architecture `mann-biped` |
-| **Size** | 0.42 M parameters, int8 expert weights + float16, 0.45 MB (`models/Movy-Humans.gguf`) |
-| **Training data** | 100STYLE motion capture (Mason, Starke, Komura 2022), styles *Neutral* ("normal walking") and *Rushed* ("rushing about swinging arms for extra momentum", how people walk and run faster): forward, backward and sideways walking and running, standing and free transitions, 60 fps, mirrored left/right, about 17 min before mirroring. A walk/run label comes from the recording (transitions: from the heels' duty factor), and a style label tells the network which manner it is moving in, so it never averages a relaxed jog's bent arms with a run's stride (which looked stiff): walking is the neutral recording, running the rushed one |
-| **Training** | 4 experts of 160 units, 70 epochs over 106,824 samples with input noise 0.05 (it holds its motion in its own loop), plus 2 int8 quantisation-aware epochs, about 6 min on 2 CPU threads. Every 9th recording held out |
-| **Loss** | Validation 0.055 (normalised MSE) |
-| **Behaviour** | Walks at 1.0-1.4 m/s (as asked) with no flight phase, knees straightening at heel strike as recorded; runs at 2.0-2.1 m/s with both feet off the ground 22-24% of the time (the recording: 26%), hips bobbing 8 cm (recording: 8 cm), knees working through 18-77 degrees (recording: 21-85). Turns 90 degrees in 0.6-0.7 s, turns round from a run in under 1 s, stops in about 0.8 s. Strafing: facing held within 1-7 degrees, travel direction within 5-10 degrees |
-| **Smoothness** | Joint jerk of the network's own 60 Hz steps 240–480 m/s³ in steady walking and running, within the range of the recordings themselves (80–650 m/s³ from slow walk to rushed run) |
-| **Speed** | Network plus controller plus body: 0.15 ms per frame |
+| **Model** | `Movy-Humans` v3, architecture `mann-biped` |
+| **Size** | 0.52 M parameters, int8 expert weights + float16, 0.55 MB (`models/Movy-Humans.gguf`) |
+| **Training data** | 100STYLE motion capture (Mason, Starke, Komura 2022), style *Neutral*: forward, backward and sideways walking, standing and free transitions (its 1.3 m/s jogs left out: they shared the run label with real runs and gave the network a stuttering jog to fall into), plus 210 walks, jogs and runs from the CMU Graphics Lab Motion Capture Database (25 subjects, 0.5-4.5 m/s, retargeted; 19 steady runs also looped into 8 s runs), 60 fps, mirrored left/right, about 35 min before mirroring. A run label comes from the heels' duty factor |
+| **Training** | 4 experts of 192 units, 70 epochs over 244,484 samples with input noise 0.05, 16 epochs feeding the network its own predictions (30-frame rollouts, back-propagated 10 frames at a time; the best kept), 2 int8 quantisation-aware epochs; about 15 min on 2 CPU threads. Every 9th recording held out |
+| **Loss** | Validation 0.064 (normalised MSE); rollout loss 0.135 → 0.116 |
+| **Behaviour** | Walks at 1.2-1.4 m/s; runs at 3.57 m/s (speed within ±0.13), sprints at 3.78 m/s, both feet off the ground 59-61% of the time as in a real run, arms pumping and hands closing as it speeds up; from standing it walks a few steps and breaks into a run about 1.5 s after setting off. Turns 90 degrees in 0.65 s walking and through a 90-degree turn at a run without losing it; stops in 0.6 s. Strafing at 0.8-1.0 m/s: facing held within 1-5 degrees, travel direction within 5-14 degrees |
+| **Smoothness** | Joint jerk of the network's own 60 Hz steps about 290 m/s³ walking and 670 m/s³ running (the recordings: 80–650 from slow walk to run) |
+| **Speed** | Network plus controller: 0.21 ms per frame; with the 53-bone character about 0.5 ms |
 | **Intended use** | Real-time human locomotion in games, prototypes and research; commercial use allowed with attribution |
-| **Limitations** | Flat ground; walking and running only (no jumps, crouching, or actions); top speed about 2.2 m/s (a jog: 100STYLE was captured in a small room); asked to walk slower than ~0.9 m/s the network stops stepping and glides, so the controller never asks for less. Arm swing is still smaller than recorded (running: 24 cm against 63 cm), the usual damping of a network trained on average error; more running data would close it. The body is built from shapes (a skinned torso, lathe-turned limbs, clothes): a real skinned human model would look better and can be added the way the animals use theirs |
+| **Limitations** | Flat ground; walking and running only (no jumps or actions); walks slower than ~1.2 m/s stutter or glide, so the controller never asks for less; runs below ~3.3 m/s fall between the recorded jogs and runs and stutter, so runs never ask for less (no slow jog); strafing is walking only; a U-turn at full speed slows to a walk before running again. A planted foot still re-steps about twice a second walking (the network's body glides a little over its feet; the controller takes 40% of that glide back) |
 | **Licence** | Weights: CC BY 4.0 ([MODEL_LICENSE](MODEL_LICENSE)). Code: Apache-2.0 ([LICENSE](LICENSE)) |
 
 ## Train your own
@@ -224,16 +244,22 @@ python3 training/to_gguf.py out/ models/Movy-Animals.gguf     # pack into one GG
 node tools/parity.mjs models/Movy-Animals.gguf out/parity.json
 
 # humans: 100STYLE (CC BY 4.0), https://zenodo.org/records/8127870 → 100STYLE.zip, unzip into data/
-python3 training/train_human.py --data data/100STYLE --out out_h/ --hidden 128 --epochs 60
+#   and the CMU motion capture (BVH conversion): git clone --filter=blob:none https://github.com/una-dinosauria/cmu-mocap data/cmu
+#   (training/cmu_locomotion.tsv lists the 236 clips used; a sparse checkout of those is enough)
+python3 training/train_human.py --data data/100STYLE --styles Neutral --kinds FW,BW,SW,ID,TR1,TR2,TR3 \
+    --cmu data/cmu --loops 8 --run-repeat 2 --hidden 192 --noise 0.05 --epochs 70 \
+    --rollout 30 --rollout-detach 10 --rollout-epochs 16 --out out_h/
 python3 training/parity.py out_h/ out_h/parity.json humannet
 python3 training/to_gguf.py out_h/ models/Movy-Humans.gguf humannet
 ```
 
 Both scripts take `--experts`, `--hidden`, `--batch`, `--threads`, `--noise` (noise on the input pose), `--quant`
 (`int8` or `none` for float16) and `--qat-epochs`; `train_mann.py` also `--keep-best` and `--foot-loss`, and
-`train_human.py` `--styles` (any 100STYLE styles, comma-separated). They run on the CPU; at this size a GPU is not
-needed. `training/pack_models.py` re-packs Sketchfab glTF exports for the web (animations stripped, textures at
-most 1024 px).
+`train_human.py` `--styles` (any 100STYLE styles, comma-separated), `--kinds`, `--cmu`, `--loops`, `--rollout` and
+`--init` (fine-tune an exported network). They run on the CPU; at this size a GPU is not needed.
+`training/pack_models.py` re-packs Sketchfab glTF exports for the web (animations stripped, textures at most 1024 px);
+`tools/make_human_model.py` builds the human character from MakeHuman's CC0 base mesh, skeleton and system assets
+(its docstring names the downloads).
 
 ## Measure it
 
@@ -252,7 +278,10 @@ node tools/profile.mjs --animal horse                  # CPU profile, top functi
   motion capture, which is CC BY-NC 4.0. Non-commercial use only, with attribution; see [MODEL_LICENSE](MODEL_LICENSE).
   For a commercial game, retrain on motion data you are allowed to use commercially.
 - **Human model weights** (`models/Movy-Humans.gguf`): **CC BY 4.0**, because they are trained on 100STYLE, which is
-  CC BY 4.0. Commercial use allowed, with attribution; see [MODEL_LICENSE](MODEL_LICENSE).
+  CC BY 4.0 (and on the CMU motion capture database, free for research and commercial use). Commercial use allowed,
+  with attribution; see [MODEL_LICENSE](MODEL_LICENSE).
+- **Human character** (`assets/models/human.glb`): **CC0** (public domain), built from MakeHuman's CC0 assets; see
+  [NOTICE](NOTICE).
 - **Animal models** (`assets/models/`): Creative Commons models from Sketchfab, each with its own author and licence
   (CC BY; the horse CC BY-SA; the cat CC BY-NC). See [NOTICE](NOTICE).
 - **three.js** (`runtime/web/vendor/three/`): MIT.

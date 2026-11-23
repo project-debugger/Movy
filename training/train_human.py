@@ -250,13 +250,17 @@ def main() -> int:
         print(f"epoch {ep + 1}/{a.epochs} train {tl / n:.4f} val {vl:.4f} ({time.time() - te:.0f} s, total {(time.time() - t0) / 60:.1f} min)", flush=True)
         if time.time() - t0 > a.minutes * 60:
             print("time budget reached", flush=True); break
+    Path(a.out).mkdir(parents=True, exist_ok=True); torch.save(model.state_dict(), Path(a.out) / "float.pt")
     if a.rollout > 1:
         foot_ix = [names.index(p) for p in FEET]
         rollout(model, a, (Xn, Yn, Gn, keep), (Xvn, Yvn, Gvn, keepv), stats, P, pose0, foot_ix, hist, t0)
     if a.quant == "int8":
         qat(model, a, Xn, Yn, Gn, Xvn, Yvn, Gvn, hist, t0, pose0)
     b0 = clips[0][1]
-    export(model, stats, names, b0, a, hist, len(X), len(Xv), sorted(val_names), standing_pose(X, P, ix["Hips"]), gait_speeds(clips, ix))
+    # the start pose (and the posture a character rig takes as standing) from 100STYLE's standing only: CMU's standing
+    # frames carry its own spine and neck placement (leaning back 18-28 degrees on this skeleton)
+    own = np.array([not k.startswith("CMU_") for k in keep])
+    export(model, stats, names, b0, a, hist, len(X), len(Xv), sorted(val_names), standing_pose(X[own] if own.any() else X, P, ix["Hips"]), gait_speeds(clips, ix))
     return 0
 
 
@@ -297,8 +301,8 @@ def rollout(model, a, train, val, stats, P, pose0, foot_ix, hist, t0):
                     xb[:, pose0:] += noise * torch.randn_like(xb[:, pose0:])
             else:
                 pose = prev[:, :P * 6] * sy + my
-                xb[:, pose0:pose0 + P * 6] = (pose - mx) / sx
-                gb[:, :12] = (pose[:, fsel] - mg) / sg
+                xb[:, pose0:pose0 + P * 6] = ((pose - mx) / sx).clamp(-8, 8)      # a runaway prediction cannot blow up the next step
+                gb[:, :12] = ((pose[:, fsel] - mg) / sg).clamp(-8, 8)
             pred = model(gb, xb); loss = loss + nn.functional.mse_loss(pred, Yn[idx]); prev = pred
             if a.rollout_detach and (k + 1) % a.rollout_detach == 0:
                 prev = prev.detach()
@@ -307,23 +311,32 @@ def rollout(model, a, train, val, stats, P, pose0, foot_ix, hist, t0):
     Xn, Yn, Gn, keep = train; Xvn, Yvn, Gvn, keepv = val
     st, stv = starts_of(keep), starts_of(keepv)
     spe = max(1, len(Xn) // (a.batch * K))
-    opt = torch.optim.AdamW(model.parameters(), lr=a.lr * 0.2, weight_decay=1e-4)
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr * 0.05, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=a.rollout_epochs * spe)
     def rval():
         model.eval()
         with torch.no_grad():
             b = stv[torch.randperm(len(stv), generator=torch.Generator().manual_seed(1))[:4096]]
             return float(run(Xvn, Yvn, Gvn, b, 0.0))
-    print(f"rollout {K}: {len(st)} sequences; val rollout loss {rval():.4f}", flush=True)
+    best = (rval(), {k: v.clone() for k, v in model.state_dict().items()})
+    print(f"rollout {K}: {len(st)} sequences; val rollout loss {best[0]:.4f}", flush=True)
     for ep in range(a.rollout_epochs):
-        model.train(); te = time.time(); tl = 0.0; perm = torch.randperm(len(st))
+        model.train(); te = time.time(); tl = 0.0; nb = 0; perm = torch.randperm(len(st))
         for s in range(spe):
             b = st[perm[s * a.batch:(s + 1) * a.batch]]
             loss = run(Xn, Yn, Gn, b, a.noise)
-            opt.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step(); sched.step(); tl += loss.item()
+            if not torch.isfinite(loss):
+                continue
+            opt.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 0.5); opt.step(); sched.step(); tl += loss.item(); nb += 1
+        tl = tl * spe / max(1, nb)
         vr = rval(); vl = val_loss(model, Xvn, Yvn, Gvn)
+        if np.isfinite(vr) and vr < best[0]:
+            best = (vr, {k: v.clone() for k, v in model.state_dict().items()})
+        elif not np.isfinite(vr):
+            model.load_state_dict(best[1])                 # diverged: go back to the best weights so far
         hist.append({"epoch": len(hist) + 1, "train": tl / spe, "val": vl, "val_rollout": vr, "seconds": time.time() - te, "rollout": K})
         print(f"rollout epoch {ep + 1}/{a.rollout_epochs} train {tl / spe:.4f} val {vl:.4f} val rollout {vr:.4f} ({time.time() - te:.0f} s, total {(time.time() - t0) / 60:.1f} min)", flush=True)
+    model.load_state_dict(best[1]); print(f"rollout: kept the weights with val rollout loss {best[0]:.4f}", flush=True)
 
 
 def export(model, stats, names, bvh, a, hist, ntrain, nval, val_names, start_pose, speeds):
