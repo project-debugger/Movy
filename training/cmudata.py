@@ -1,0 +1,205 @@
+"""CMU Graphics Lab Motion Capture walks, jogs and runs, retargeted onto the 100STYLE skeleton (training/humandata.py).
+
+Data: the CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu ("free for all uses"; it may be used in
+products, but not resold as a database). This loader reads the 2010 MotionBuilder-friendly BVH conversion by
+B. Hahne (cgspeed), mirrored at https://github.com/una-dinosauria/cmu-mocap (data/<subject>/<trial>.bvh, 120 fps).
+CMU's recording room is long enough for a few running strides, which 100STYLE (jogs up to 1.35 m/s, rushed runs
+2 m/s) does not have: these clips run at 2.5-5 m/s.
+
+Retargeting keeps the motion and the 100STYLE body: every 100STYLE bone points the way the matching CMU bone points
+(the spine chain is resampled by length, the feet keep their own pitch), with 100STYLE bone lengths; the pelvis path
+is scaled by leg length; then the body is shifted so a planted foot does not slide, and the floor is put where
+100STYLE's is.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from dogdata import BVH, forward_kinematics, load_bvh
+
+UNIT = 0.056444  # cgspeed BVH units -> metres ((1 / 0.45) inch)
+
+# 100STYLE joint <- CMU joint (positions); the spine chain Chest..Chest4 is resampled along CMU's spine by length
+DIRECT = {
+    "LeftHip": "LeftUpLeg", "LeftKnee": "LeftLeg", "LeftAnkle": "LeftFoot", "LeftToe": "LeftToeBase", "LeftToeEnd": "LeftToeBaseEnd",
+    "RightHip": "RightUpLeg", "RightKnee": "RightLeg", "RightAnkle": "RightFoot", "RightToe": "RightToeBase", "RightToeEnd": "RightToeBaseEnd",
+    "Neck": "Neck1", "Head": "Head", "HeadEnd": "HeadEnd",
+    "LeftCollar": "LeftShoulder", "LeftShoulder": "LeftArm", "LeftElbow": "LeftForeArm", "LeftWrist": "LeftHand", "LeftWristEnd": "LeftHandIndex1",
+    "RightCollar": "RightShoulder", "RightShoulder": "RightArm", "RightElbow": "RightForeArm", "RightWrist": "RightHand", "RightWristEnd": "RightHandIndex1",
+}
+SPINE_CMU = ["LowerBack", "Spine", "Spine1", "Neck"]       # after the mid-hip point
+FOOT_BONES = {"LeftToe": "LeftAnkle", "LeftToeEnd": "LeftToe", "RightToe": "RightAnkle", "RightToeEnd": "RightToe"}
+
+
+def _along(points: np.ndarray, frac: np.ndarray) -> np.ndarray:
+    """Points [F, n, 3] of a polyline per frame -> the points at the given length fractions [k] -> [F, k, 3]."""
+    seg = np.linalg.norm(np.diff(points, axis=1), axis=2)            # [F, n-1]
+    cum = np.concatenate([np.zeros((len(points), 1)), np.cumsum(seg, 1)], 1)
+    cum /= cum[:, -1:] + 1e-9
+    out = np.zeros((len(points), len(frac), 3))
+    for k, f in enumerate(frac):
+        i = np.clip((cum < f).sum(1) - 1, 0, points.shape[1] - 2)
+        a = cum[np.arange(len(points)), i]; b = cum[np.arange(len(points)), i + 1]
+        w = ((f - a) / np.maximum(b - a, 1e-9))[:, None]
+        out[:, k] = points[np.arange(len(points)), i] * (1 - w) + points[np.arange(len(points)), i + 1] * w
+    return out
+
+
+def level_floor(pos: np.ndarray, c: dict, fps: float = 120) -> np.ndarray:
+    """CMU's floor is tilted in some sessions (planted feet rise 2-3 cm across the room): fit a plane to the planted
+    balls of the feet (robustly, slope regularised when they lie on a line) and take it out of the heights."""
+    pts = []
+    for n in ("LeftToeBase", "RightToeBase"):
+        p = pos[:, c[n]]
+        v = np.linalg.norm(np.diff(p, axis=0, prepend=p[:1]), axis=1) * fps
+        pts.append(p[v < 0.3])
+    p = np.concatenate(pts)
+    if len(p) < 20:
+        return pos
+    keep = np.ones(len(p), bool)
+    for _ in range(4):
+        A = np.stack([p[keep, 0] - p[keep, 0].mean(), p[keep, 2] - p[keep, 2].mean(), np.ones(keep.sum())], 1)
+        lam = np.diag([len(A) * 0.05, len(A) * 0.05, 0.0])      # pull the slope toward level where data is thin
+        a, b, k = np.linalg.solve(A.T @ A + lam, A.T @ p[keep, 1])
+        r = p[:, 1] - (a * (p[:, 0] - p[keep, 0].mean()) + b * (p[:, 2] - p[keep, 2].mean()) + k)
+        keep = np.abs(r) < max(0.02, 2.5 * np.std(r[keep]))
+    if abs(a) > 0.06 or abs(b) > 0.06:
+        return pos
+    out = pos.copy()
+    out[..., 1] -= a * pos[..., 0] + b * pos[..., 2]
+    return out
+
+
+def _unit(v):
+    return v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-9)
+
+
+def _rodrigues(v, axis, ang):
+    """Rotate vectors v [F, 3] about unit axes [F, 3] by angles [F] or scalar."""
+    c, s = np.cos(ang), np.sin(ang)
+    c = np.broadcast_to(c, v.shape[:1])[:, None]; s = np.broadcast_to(s, v.shape[:1])[:, None]
+    return v * c + np.cross(axis, v) * s + axis * np.sum(axis * v, -1, keepdims=True) * (1 - c)
+
+
+class Retarget:
+    """Maps CMU global positions / rotations onto the 100STYLE skeleton `ref` (a loaded 100STYLE BVH)."""
+
+    def __init__(self, ref: BVH, ref_pos: np.ndarray):
+        self.names, self.parents = ref.names, ref.parents
+        self.ix = {n: i for i, n in enumerate(ref.names)}
+        self.length = np.linalg.norm(ref.offsets, axis=1) * 0.01      # metres
+        # 100STYLE's resting foot pitch (ankle -> ball, ball -> tip) and floor, from its standing frames
+        st = ref_pos[::5]
+        self.pitch = {}
+        for c, p in FOOT_BONES.items():
+            d = st[:, self.ix[c]] - st[:, self.ix[p]]
+            self.pitch[c] = float(np.median(np.arctan2(d[:, 1], np.linalg.norm(d[:, [0, 2]], axis=1))))
+        ix = self.ix
+        self.floor_toe = float(np.percentile(np.minimum(ref_pos[:, ix["LeftToe"], 1], ref_pos[:, ix["RightToe"], 1]), 3))
+        self.leg = self.length[ix["LeftKnee"]] + self.length[ix["LeftAnkle"]]
+        chest = ["Chest", "Chest2", "Chest3", "Chest4", "Neck"]
+        L = np.cumsum([self.length[ix[n]] for n in chest]); self.chest_frac = L / L[-1]
+
+    def __call__(self, b: BVH, stride: int = 2) -> np.ndarray:
+        """Global positions [F, 28, 3] (metres, 60 fps for 120 fps input with stride 2) on the 100STYLE skeleton."""
+        pos, rot = forward_kinematics(b, scale=UNIT)
+        c = {n: i for i, n in enumerate(b.names)}
+        pos = level_floor(pos, c)
+        pos, rot = pos[::stride], rot[::stride]
+        F, ix = len(pos), self.ix
+        src = {}
+        mid = 0.5 * (pos[:, c["LeftUpLeg"]] + pos[:, c["RightUpLeg"]])
+        src["Hips"] = mid
+        for a, s in DIRECT.items():
+            src[a] = pos[:, c[s]]
+        spine = np.concatenate([mid[:, None], pos[:, [c[n] for n in SPINE_CMU]], pos[:, [c["Neck1"]]]], 1)
+        pts = _along(spine, self.chest_frac[:4])
+        for k, n in enumerate(["Chest", "Chest2", "Chest3", "Chest4"]):
+            src[n] = pts[:, k]
+        # CMU's leg length (hip -> ankle) vs 100STYLE's: scales the pelvis path and height
+        leg = np.median(np.linalg.norm(pos[:, c["LeftLeg"]] - pos[:, c["LeftUpLeg"]], axis=1) + np.linalg.norm(pos[:, c["LeftFoot"]] - pos[:, c["LeftLeg"]], axis=1))
+        k = self.leg / leg
+        out = np.zeros((F, len(self.names), 3))
+        out[:, 0] = mid * np.array([k, k, k])
+        for j in range(1, len(self.names)):
+            n, p = self.names[j], self.parents[j]
+            d = _unit(src[n] - src[self.names[p]])
+            if n in FOOT_BONES:
+                # keep 100STYLE's own foot pitch: rotate CMU's foot direction about the foot's side axis by the
+                # difference of the two skeletons' resting pitch (CMU's ball joint sits higher on the foot)
+                side = _unit(np.cross(d, np.array([0.0, 1.0, 0.0])))
+                d = _rodrigues(d, side, self.pitch[n] - self.cmu_pitch[n])
+            out[:, j] = out[:, p] + d * self.length[j]
+        return out
+
+    def calibrate(self, clips):
+        """CMU's resting foot pitch, from the flat-footed frames of the given BVHs (walks)."""
+        acc = {n: [] for n in FOOT_BONES}
+        for b in clips:
+            pos, _ = forward_kinematics(b, scale=UNIT)
+            c = {n: i for i, n in enumerate(b.names)}
+            pos = level_floor(pos, c)
+            for side in ("Left", "Right"):
+                a, t, e = pos[:, c[side + "Foot"]], pos[:, c[side + "ToeBase"]], pos[:, c[side + "ToeBaseEnd"]]
+                v = np.linalg.norm(np.diff(t, axis=0, prepend=t[:1]), axis=1) * 120
+                flat = (v < 0.1) & (t[:, 1] < np.percentile(t[:, 1], 10) + 0.02)
+                for name, d in ((side + "Toe", t - a), (side + "ToeEnd", e - t)):
+                    d = d[flat]
+                    acc[name] += list(np.arctan2(d[:, 1], np.linalg.norm(d[:, [0, 2]], axis=1)))
+        self.cmu_pitch = {n: float(np.median(v)) for n, v in acc.items()}
+        return self.cmu_pitch
+
+
+def contacts_of(pos: np.ndarray, ix: dict, names=("LeftAnkle", "LeftToe", "RightAnkle", "RightToe"), fps=60):
+    out = []
+    for n in names:
+        h = pos[:, ix[n], 1]
+        v = np.linalg.norm(np.diff(pos[:, ix[n]], axis=0, prepend=pos[:1, ix[n]]), axis=1) * fps
+        out.append((h < np.percentile(h, 3) + 0.035) & (v < 0.55))
+    return np.stack(out, 1)
+
+
+def unslide(pos: np.ndarray, ix: dict, floor_toe: float, fps=60) -> np.ndarray:
+    """Shift the whole body each frame so planted feet stay put (the leg-length scaling of the pelvis path is not
+    exact for a different body), and put the floor where 100STYLE's is."""
+    pos = pos.copy()
+    feet = ["LeftAnkle", "LeftToe", "RightAnkle", "RightToe"]
+    # floor: lowest toes
+    toe = np.minimum(pos[:, ix["LeftToe"], 1], pos[:, ix["RightToe"], 1])
+    pos[..., 1] += floor_toe - np.percentile(toe, 3)
+    con = contacts_of(pos, ix)
+    # planted-foot velocity, weighted by how firmly each point is planted
+    vel = np.diff(pos[:, [ix[n] for n in feet]], axis=0) * fps                     # [F-1, 4, 3]
+    w = (con[1:] & con[:-1]).astype(np.float64)
+    corr = np.zeros((len(pos), 3))
+    for t in range(1, len(pos)):
+        s = w[t - 1].sum()
+        dv = -(vel[t - 1, :, [0, 2]].T * w[t - 1][:, None]).sum(0) / s if s > 0 else np.zeros(2)
+        corr[t, [0, 2]] = corr[t - 1, [0, 2]] + dv / fps
+    pos[..., 0] += corr[:, None, 0]; pos[..., 2] += corr[:, None, 2]
+    return pos
+
+
+def load_cmu(folder: str | Path, select: str | Path, ref: BVH, ref_pos: np.ndarray, min_frames: int = 45):
+    """[(clip name, BVH (for names), global positions [F, 28, 3])] retargeted to the 100STYLE skeleton.
+    `select`: a TSV of <path relative to folder>\t<walk|run>\t<description>."""
+    root = Path(folder)
+    rows = [l.split("\t") for l in Path(select).read_text().splitlines() if l.strip()]
+    rt = Retarget(ref, ref_pos)
+    bvhs = [(r[0], r[1], load_bvh(root / r[0])) for r in rows if (root / r[0]).exists()]
+    rt.calibrate([b for _, g, b in bvhs if g == "walk"][:40])
+    clips, dropped = [], []
+    for path, gait, b in bvhs:
+        if len(b.frames) // 2 < min_frames:
+            dropped.append((path, "short")); continue
+        pos = unslide(rt(b), rt.ix, rt.floor_toe)
+        # a few conversions are broken (pelvis far off the floor, feet never down): skip them
+        con = contacts_of(pos, rt.ix)
+        hip, flight = np.median(pos[:, 0, 1]), float((~con.any(1)).mean())
+        if not 0.8 < hip < 1.02 or flight > (0.15 if gait == "walk" else 0.7):
+            dropped.append((path, f"hip {hip:.2f} m, flight {flight:.2f}")); continue
+        clips.append((f"CMU_{Path(path).stem}_{gait}.bvh", ref, pos))
+    rt.dropped = dropped
+    return clips, rt

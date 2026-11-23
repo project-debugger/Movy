@@ -1,0 +1,165 @@
+// A realistic human for the human network: MakeHuman's CC0 character (tools/make_human_model.py -> assets/models/human.glb,
+// a young man in a t-shirt, jeans and sneakers on MakeHuman's 53-bone game skeleton), posed every frame from the
+// network's 28 joint positions.
+//
+// How the 28 points become bone rotations:
+//  - pelvis, spine, neck, head, collar bones, feet and toes turn by how much the network's matching segment turned away
+//    from the network's own standing pose (its start pose): standing, the character stands in its natural rest posture,
+//    and every lean, twist, bob and foot roll is carried over (the two bodies need not agree on how a spine curves);
+//  - legs: two-bone IK with the character's own thigh and shin, the ankle placed so that the ball of its foot sits on the
+//    network's ball of the foot (where a planted foot is pinned), the knee bending toward the network's knee;
+//  - arms: upper arm, forearm and hand point where the network's do, elbows bending in the network's arm plane;
+//  - fingers rest in a relaxed curl; the head adds the controller's glances.
+// Bones in the glTF have identity rest rotations (tools/make_human_model.py), so world rotations are set directly.
+
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+export async function loadHumanModel(THREE, fetchBuffer, file = 'assets/models/human.glb') {
+  return new GLTFLoader().parseAsync(await fetchBuffer(file), '');
+}
+
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// relaxed hand: curl (degrees) of the three joints of each finger
+const CURL = { index: [14, 22, 12], middle: [18, 26, 14], ring: [22, 30, 16], pinky: [26, 32, 18], thumb: [4, 10, 8] };
+
+export class HumanRig {
+  constructor(THREE, gltf, parent, ix, standPose) {
+    const T = THREE; this.T = T; this.ix = ix;
+    this.scene = gltf.scene; parent.add(this.scene);
+    this.b = {}; this.meshes = [];
+    this.scene.traverse((o) => {
+      if (o.isBone) this.b[o.name] = o;
+      if (o.isMesh) {
+        o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false; this.meshes.push(o);
+        const m = o.material;
+        if (m.alphaTest > 0) { m.alphaTest = 0.4; m.side = T.DoubleSide; }
+        if (o.name === 'body' || m.name === 'skin') m.roughness = 0.6;
+      }
+    });
+    const v3 = (a) => new T.Vector3(a[0], a[1], a[2]);
+    this.head = {}; this.tail = {}; this.off = {};
+    for (const [n, b] of Object.entries(this.b)) { this.head[n] = v3(b.userData.head); this.tail[n] = v3(b.userData.tail); this.off[n] = b.position.clone(); }
+    this.order = []; const visit = (o) => { if (o.isBone) this.order.push(o.name); o.children.forEach(visit); }; visit(this.b.Root);
+    this.qW = Object.fromEntries(this.order.map((n) => [n, new T.Quaternion()]));
+    this.tmp = Array.from({ length: 12 }, () => new T.Vector3()); this.m = new T.Matrix4(); this.q1 = new T.Quaternion(); this.q2 = new T.Quaternion();
+    this.up = new T.Vector3(0, 1, 0);
+    // the network's standing pose (root frame: facing +Z, left +X, like the character)
+    const P = standPose.length / 3; this.stand = new Float32Array(standPose);
+    const S = (n) => v3([this.stand[ix[n] * 3], this.stand[ix[n] * 3 + 1], this.stand[ix[n] * 3 + 2]]);
+    this.standQ = {};
+    for (const [bone, def] of Object.entries(this.relDefs())) this.standQ[bone] = this.frameQ(def(S), new T.Quaternion()).invert();
+    // feet: the character's ankle relative to the ball of its foot, and how high its ball joint sits above the network's
+    this.footC = {};
+    for (const sd of ['l', 'r']) {
+      const ball = this.head[`ball_${sd}`], ank = this.head[`foot_${sd}`], netToe = S(sd === 'l' ? 'LeftToe' : 'RightToe');
+      this.footC[sd] = { ball: new T.Vector3(0, ball.y - netToe.y, 0), ankle: ank.clone().sub(ball).add(new T.Vector3(0, ball.y - netToe.y, 0)) };
+    }
+    // rest directions and elbow / knee bend directions of the character
+    this.restDir = Object.fromEntries(this.order.map((n) => [n, this.tail[n].clone().sub(this.head[n]).normalize()]));
+    this.L = {}; for (const sd of ['l', 'r']) { this.L[`thigh_${sd}`] = this.head[`calf_${sd}`].distanceTo(this.head[`thigh_${sd}`]); this.L[`calf_${sd}`] = this.head[`foot_${sd}`].distanceTo(this.head[`calf_${sd}`]); }
+    const fwd = new T.Vector3(0, 0, 1), back = new T.Vector3(0, 0, -1);
+    this.restQ = {};
+    for (const sd of ['l', 'r']) {
+      for (const n of ['thigh', 'calf']) this.restQ[`${n}_${sd}`] = this.frameQ([this.restDir[`${n}_${sd}`], fwd], new T.Quaternion()).invert();
+      for (const n of ['upperarm', 'lowerarm', 'hand']) this.restQ[`${n}_${sd}`] = this.frameQ([this.restDir[`${n}_${sd}`], back], new T.Quaternion()).invert();
+    }
+    // finger curl axes (local = rest world axes): toward the palm, which faces down in the rest A-pose
+    this.curl = {};
+    for (const sd of ['l', 'r']) {
+      const hd = this.restDir[`hand_${sd}`], across = this.head[`index_01_${sd}`].clone().sub(this.head[`pinky_01_${sd}`]);
+      const palm = new T.Vector3().crossVectors(hd, across).normalize(); if (palm.y > 0) palm.negate();
+      for (const [f, deg] of Object.entries(CURL)) for (let k = 0; k < 3; k++) {
+        const n = `${f}_0${k + 1}_${sd}`; if (!this.b[n]) continue;
+        const axis = new T.Vector3().crossVectors(this.restDir[n], f === 'thumb' ? palm.clone().add(across.clone().normalize().multiplyScalar(sd === 'l' ? -0.5 : 0.5)) : palm).normalize();
+        this.curl[n] = new T.Quaternion().setFromAxisAngle(axis, (deg[k] * Math.PI) / 180);
+      }
+    }
+    this.pelvisFromHips = this.head.pelvis.clone().sub(this.head.thigh_l.clone().add(this.head.thigh_r).multiplyScalar(0.5));
+  }
+  // segments of the network whose turning (relative to standing) turns a bone: [primary direction, secondary direction]
+  relDefs() {
+    const d = (a, b) => (G) => G(b).sub(G(a));
+    const across = (G) => G('LeftHip').sub(G('RightHip')), acrossS = (G) => G('LeftShoulder').sub(G('RightShoulder'));
+    const mix = (k) => (G) => across(G).normalize().multiplyScalar(1 - k).add(acrossS(G).normalize().multiplyScalar(k));
+    const lat = (a, b) => (G) => new this.T.Vector3().crossVectors(this.up, G(b).sub(G(a)));  // a foot's left, level
+    return {
+      pelvis: (G) => [d('Hips', 'Chest')(G), across(G)],
+      spine_01: (G) => [d('Chest', 'Chest2')(G), mix(0.33)(G)],
+      spine_02: (G) => [d('Chest2', 'Chest3')(G), mix(0.66)(G)],
+      spine_03: (G) => [d('Chest3', 'Neck')(G), acrossS(G)],
+      neck_01: (G) => [d('Neck', 'Head')(G), acrossS(G)],
+      head: (G) => [d('Head', 'HeadEnd')(G), acrossS(G)],
+      clavicle_l: (G) => [d('LeftCollar', 'LeftShoulder')(G), d('Chest3', 'Neck')(G)],
+      clavicle_r: (G) => [d('RightCollar', 'RightShoulder')(G), d('Chest3', 'Neck')(G)],
+      foot_l: (G) => [d('LeftAnkle', 'LeftToe')(G), lat('LeftAnkle', 'LeftToe')(G)],
+      foot_r: (G) => [d('RightAnkle', 'RightToe')(G), lat('RightAnkle', 'RightToe')(G)],
+      ball_l: (G) => [d('LeftToe', 'LeftToeEnd')(G), lat('LeftAnkle', 'LeftToe')(G)],
+      ball_r: (G) => [d('RightToe', 'RightToeEnd')(G), lat('RightAnkle', 'RightToe')(G)],
+    };
+  }
+  // rotation whose y axis is p and x axis is s made perpendicular to p
+  frameQ([p, s], out) {
+    const y = this.tmp[10].copy(p).normalize(), x = this.tmp[11].copy(s).addScaledVector(y, -s.dot(y) / Math.max(1e-9, y.lengthSq())).normalize();
+    const z = this.tmp[9].crossVectors(x, y);
+    this.m.makeBasis(x, y, z); return out.setFromRotationMatrix(this.m);
+  }
+  // world rotation of `bone` from a network segment relative to the standing pose
+  rel(bone, G, out) { return this.frameQ(this.defs[bone](G), out).multiply(this.standQ[bone]); }
+  // world rotation of a limb bone pointing along p, bend reference s (rest: thigh / calf forward, arm bones backward)
+  dir(bone, p, s, out) { return this.frameQ([p, s], out).multiply(this.restQ[bone]); }
+  // direction a joint bends toward (b's offset from the a-c line), falling back to `fb` while nearly straight
+  bend(a, b, c, fb, out) {
+    const d = this.tmp[8].subVectors(c, a), m = out.subVectors(b, a); const dl = d.lengthSq() || 1e-9;
+    m.addScaledVector(d, -m.dot(d) / dl); const k = smooth(0.01, 0.035, m.length() / Math.sqrt(dl));
+    m.normalize().multiplyScalar(k); const f = fb.clone().addScaledVector(d, -fb.dot(d) / dl).normalize().multiplyScalar(1 - k);
+    return out.copy(m).add(f).normalize();
+  }
+  // W: world positions [P*3] (after foot planting); look: { yaw, pitch } head glance (radians)
+  pose(W, look) {
+    const T = this.T, ix = this.ix, b = this.b, qW = this.qW, t = this.tmp;
+    this.defs = this.defs || this.relDefs();
+    const G = (n) => new T.Vector3(W[ix[n] * 3], W[ix[n] * 3 + 1], W[ix[n] * 3 + 2]);
+    for (const n of ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'clavicle_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r']) this.rel(n, G, qW[n]);
+    if (look && (look.yaw || look.pitch)) {
+      const up = t[0].set(0, 1, 0).applyQuaternion(qW.head), side = t[1].set(1, 0, 0).applyQuaternion(qW.head);
+      qW.head.premultiply(this.q1.setFromAxisAngle(up, look.yaw || 0)).premultiply(this.q2.setFromAxisAngle(side, look.pitch || 0));
+    }
+    // pelvis placed so the character's hip joints sit on the network's
+    const mid = G('LeftHip').add(G('RightHip')).multiplyScalar(0.5);
+    const pelvisPos = mid.add(t[2].copy(this.pelvisFromHips).applyQuaternion(qW.pelvis));
+    b.Root.position.copy(pelvisPos).sub(this.off.pelvis); qW.Root.identity();
+    // legs
+    const chestFwd = t[3].set(0, 0, 1).applyQuaternion(qW.pelvis);
+    for (const sd of ['l', 'r']) {
+      const S = sd === 'l' ? 'Left' : 'Right', fc = this.footC[sd];
+      const hip = t[4].copy(this.off[`thigh_${sd}`]).applyQuaternion(qW.pelvis).add(pelvisPos);
+      const ankleGoal = G(`${S}Toe`).add(t[5].copy(fc.ankle).applyQuaternion(qW[`foot_${sd}`]));
+      const l1 = this.L[`thigh_${sd}`], l2 = this.L[`calf_${sd}`];
+      const kneeDir = this.bend(G(`${S}Hip`), G(`${S}Knee`), G(`${S}Ankle`), chestFwd, t[6]);
+      const d = ankleGoal.clone().sub(hip); let dist = d.length(); d.multiplyScalar(1 / (dist || 1));
+      dist = Math.min(Math.max(dist, Math.abs(l1 - l2) + 1e-4), l1 + l2 - 1e-4);
+      const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+      const pole = kneeDir.clone().addScaledVector(d, -kneeDir.dot(d)).normalize();
+      const knee = hip.clone().addScaledVector(d, a).addScaledVector(pole, h), ankle = hip.clone().addScaledVector(d, dist);
+      this.dir(`thigh_${sd}`, knee.clone().sub(hip), pole, qW[`thigh_${sd}`]);
+      this.dir(`calf_${sd}`, ankle.clone().sub(knee), pole, qW[`calf_${sd}`]);
+    }
+    // arms
+    const back = t[7].set(0, 0, -1).applyQuaternion(qW.spine_03);
+    for (const sd of ['l', 'r']) {
+      const S = sd === 'l' ? 'Left' : 'Right', sh = G(`${S}Shoulder`), el = G(`${S}Elbow`), wr = G(`${S}Wrist`), we = G(`${S}WristEnd`);
+      const elbowDir = this.bend(sh, el, wr, back, t[6]);
+      this.dir(`upperarm_${sd}`, el.clone().sub(sh), elbowDir, qW[`upperarm_${sd}`]);
+      this.dir(`lowerarm_${sd}`, wr.clone().sub(el), elbowDir, qW[`lowerarm_${sd}`]);
+      this.dir(`hand_${sd}`, we.clone().sub(wr), elbowDir, qW[`hand_${sd}`]);
+    }
+    // world -> local, parents first; fingers keep their relaxed curl
+    for (const n of this.order) {
+      const bone = b[n], p = bone.parent && bone.parent.isBone ? qW[bone.parent.name] : null;
+      if (this.curl[n]) { qW[n].copy(p).multiply(this.curl[n]); bone.quaternion.copy(this.curl[n]); continue; }
+      if (!(n in this.standQ) && !(n in this.restQ) && n !== 'Root') { qW[n].copy(p || qW.Root); bone.quaternion.identity(); continue; }
+      bone.quaternion.copy(p ? this.q1.copy(p).invert().multiply(qW[n]) : qW[n]);
+    }
+  }
+}

@@ -24,6 +24,7 @@ import torch
 import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cmudata import load_cmu  # noqa: E402
 from humandata import NEUTRAL, load_styles  # noqa: E402
 from train_mann import MANN, gaussian, qat, quantize, rot_inv, to_root, val_loss  # noqa: E402
 
@@ -65,7 +66,7 @@ def run_label(name: str, contacts: np.ndarray) -> np.ndarray:
     F = len(contacts)
     if kind in ("FR", "BR", "SR"):
         lab = np.ones(F)
-    elif kind in ("FW", "BW", "SW", "ID"):
+    elif kind in ("FW", "BW", "SW", "ID", "walk"):          # (CMU "run" clips start / stop walking: by duty factor)
         lab = np.zeros(F)
     else:
         heel = gaussian(contacts[:, [0, 2]].mean(1), 20)
@@ -74,7 +75,9 @@ def run_label(name: str, contacts: np.ndarray) -> np.ndarray:
 
 
 def build(clips, ix, swap, mirror: bool, sgn: float):
+    """Training rows, consecutive frames of each (recording, mirrored) block in order; keep: the block of each row."""
     X, Y, G, keep = [], [], [], []
+    blk = 0
     names = clips[0][1].names
     foot_ix = [names.index(p) for p in FEET]
     for cname, _, pos in clips:
@@ -86,20 +89,29 @@ def build(clips, ix, swap, mirror: bool, sgn: float):
             style = cname.split("_")[0]
             labels = np.concatenate([run_label(cname, contacts)[:, None]] + [np.full((len(contacts), 1), 1.0 if style == l[6:] else 0.0) for l in LABELS[1:]], 1)
             F = len(P)
-            if F < 130:
+            if F < 60:
                 continue
             t = np.arange(1, F - 1)
             rvel = np.gradient(root, axis=0) * FPS
             fwd = np.stack([np.sin(yaw), np.cos(yaw)], 1)
             y0 = yaw[t][:, None]
+            # the path past either end of a recording carries on at the speed it had there (CMU's room is a few
+            # strides long: its runners enter and leave running, clamping would read as starting and stopping)
+            E = OFFS[-1]
+            v0, v1 = rvel[:8].mean(0), rvel[-8:].mean(0)
+            ramp = np.arange(1, E + 1)[:, None] / FPS
+            rootE = np.concatenate([root[0] - v0 * ramp[::-1], root, root[-1] + v1 * ramp])
+            rvelE = np.concatenate([np.repeat(v0[None], E, 0), rvel, np.repeat(v1[None], E, 0)])
+            fwdE = np.concatenate([np.repeat(fwd[:1], E, 0), fwd, np.repeat(fwd[-1:], E, 0)])
+            labE = np.concatenate([np.repeat(labels[:1], E, 0), labels, np.repeat(labels[-1:], E, 0)])
 
             def traj(tt, yy, offs, with_labels=True):
                 cols = []
                 for o in offs:
-                    k = np.clip(tt + o, 0, F - 1)
-                    cols += [rot_inv(yy, (root[k] - root[tt])[:, None, :])[:, 0], rot_inv(yy, fwd[k][:, None, :])[:, 0], rot_inv(yy, rvel[k][:, None, :])[:, 0]]
+                    k = tt + o + E; k0 = tt + E
+                    cols += [rot_inv(yy, (rootE[k] - rootE[k0])[:, None, :])[:, 0], rot_inv(yy, fwdE[k][:, None, :])[:, 0], rot_inv(yy, rvelE[k][:, None, :])[:, 0]]
                     if with_labels:
-                        cols.append(labels[k])
+                        cols.append(labE[k])
                 return np.concatenate(cols, 1)
             r3 = lambda tt: np.stack([root[tt][:, 0], np.zeros(len(tt)), root[tt][:, 1]], 1)[:, None, :]
             tr = traj(t, y0, OFFS)
@@ -114,8 +126,8 @@ def build(clips, ix, swap, mirror: bool, sgn: float):
             i30, i60 = OFFS.index(30) * TS, OFFS.index(60) * TS
             g = np.concatenate([lv[:, foot_ix].reshape(len(t), -1), rot_inv(y0, rvel[t][:, None, :])[:, 0],
                                 tr[:, i30 + 4:i30 + 6], tr[:, i60 + 4:i60 + 6], tr[:, i30 + 2:i30 + 4], tr[:, i60 + 2:i60 + 4],
-                                labels[t], labels[np.clip(t + 30, 0, F - 1)]], 1)
-            X.append(x); Y.append(y); G.append(g); keep += [cname + ("~m" if m else "")] * len(t)
+                                labels[t], labE[t + 30 + E]], 1)
+            X.append(x); Y.append(y); G.append(g); keep += [f"{cname}{'~m' if m else ''}#{blk}"] * len(t); blk += 1
     return np.concatenate(X).astype(np.float32), np.concatenate(Y).astype(np.float32), np.concatenate(G).astype(np.float32), np.array(keep)
 
 
@@ -141,13 +153,16 @@ def standing_pose(X: np.ndarray, P: int, hips: int) -> list:
 
 
 def gait_speeds(clips, ix) -> dict:
-    """Median ground speed (m/s) of each kind of recording: the speeds the network knows."""
+    """Median ground speed (m/s) of each kind of recording: the speeds the network knows (CMU walk / run: the median
+    clip's top speed, as its clips start and stop)."""
     out = {}
     for name, _, pos in clips:
         kind = name.rsplit("_", 1)[1].split(".")[0]
-        if kind not in ("FW", "FR", "BW", "BR", "SW", "SR"):
+        if kind not in ("FW", "FR", "BW", "BR", "SW", "SR", "walk", "run"):
             continue
         v = np.linalg.norm(np.diff(gaussian(pos[:, ix["Hips"]][:, [0, 2]], 8), axis=0), axis=1) * FPS
+        if kind in ("walk", "run"):
+            out.setdefault("CMU_" + kind, []).append(np.percentile(v, 90)); continue
         out.setdefault(kind, []).append(np.median(v[v > 0.2]) if np.any(v > 0.2) else 0)
     return {k: round(float(np.median(v)), 3) for k, v in out.items()}
 
@@ -168,6 +183,12 @@ def main() -> int:
     ap.add_argument("--quant", choices=["none", "int8"], default="int8")
     ap.add_argument("--style-labels", type=int, default=1, help="1: a style:<name> label per style after the first (the runtime picks the manner of moving)")
     ap.add_argument("--qat-epochs", type=int, default=2)
+    ap.add_argument("--cmu", default="", help="folder of the CMU BVH conversion (data/<subject>/<trial>.bvh); adds its walks and runs")
+    ap.add_argument("--cmu-select", default=str(Path(__file__).resolve().parent / "cmu_locomotion.tsv"))
+    ap.add_argument("--run-repeat", type=int, default=3, help="CMU running clips count this many times (there are few)")
+    ap.add_argument("--rollout", type=int, default=0, help="steps of autoregressive fine-tuning: the network is fed its own predicted pose")
+    ap.add_argument("--rollout-epochs", type=int, default=10)
+    ap.add_argument("--init", default="", help="start from an exported network (folder with humannet.bin / .json; same data and settings)")
     a = ap.parse_args()
     torch.set_num_threads(a.threads); torch.manual_seed(0); np.random.seed(0)
     global LABELS, TS
@@ -176,12 +197,18 @@ def main() -> int:
     t0 = time.time()
     clips = load_styles(a.data, a.styles.split(","))
     names = clips[0][1].names; ix = {n: i for i, n in enumerate(names)}; P = len(names)
+    val_names = {c[0] for c in clips[3::9]}                     # every 9th recording held out
+    if a.cmu:
+        cmu, rt = load_cmu(a.cmu, a.cmu_select, clips[0][1], np.concatenate([c[2] for c in clips]))
+        print(f"CMU: {len(cmu)} clips, {sum(len(c[2]) for c in cmu) / 3600:.1f} min ({len(rt.dropped)} skipped: {rt.dropped})", flush=True)
+        val_names |= {c[0] for c in cmu[4::9]}
+        clips = clips + cmu
     swap = [names.index(n.replace("Left", "#").replace("Right", "Left").replace("#", "Right")) for n in names]
     sgn = facing_sign(clips, ix)
-    val_names = {c[0] for c in clips[3::9]}                     # every 9th recording held out
     train = [c for c in clips if c[0] not in val_names]; val = [c for c in clips if c[0] in val_names]
-    X, Y, G, _ = build(train, ix, swap, True, sgn)
-    Xv, Yv, Gv, _ = build(val, ix, swap, False, sgn)
+    train += [c for c in train if c[0].startswith("CMU_") and c[0].endswith("_run.bvh")] * (a.run_repeat - 1)
+    X, Y, G, keep = build(train, ix, swap, True, sgn)
+    Xv, Yv, Gv, keepv = build(val, ix, swap, False, sgn)
     print(f"data: {len(clips)} recordings, {len(X)} train / {len(Xv)} val samples, x {X.shape[1]}, y {Y.shape[1]}, g {G.shape[1]} ({time.time() - t0:.0f} s)", flush=True)
     ci = Y[:, -4:]; print("contact ratio heel/ball L R:", ci.mean(0).round(3).tolist(), flush=True)
     stats = {}
@@ -193,9 +220,17 @@ def main() -> int:
     Xn, Yn, Gn = map(torch.from_numpy, (nz(X, "x"), nz(Y, "y"), nz(G, "g")))
     Xvn, Yvn, Gvn = map(torch.from_numpy, (nz(Xv, "x"), nz(Yv, "y"), nz(Gv, "g")))
     model = MANN(G.shape[1], X.shape[1], Y.shape[1], K=a.experts, H=a.hidden)
+    if a.init:
+        T0 = load_exported(Path(a.init))
+        model.load_state_dict({k: torch.from_numpy(T0[k]) for k in model.state_dict()})
+        for k in ("x", "y", "g"):
+            stats[k] = (T0[f"{k}_mean"], T0[f"{k}_std"])
+        Xn, Yn, Gn = map(torch.from_numpy, (nz(X, "x"), nz(Y, "y"), nz(G, "g")))
+        Xvn, Yvn, Gvn = map(torch.from_numpy, (nz(Xv, "x"), nz(Yv, "y"), nz(Gv, "g")))
+        print(f"init from {a.init}: val {val_loss(model, Xvn, Yvn, Gvn):.4f}", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
     n = len(Xn); spe = math.ceil(n / a.batch); pose0 = len(OFFS) * TS
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.epochs * spe, pct_start=0.08)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.epochs * spe, pct_start=0.08) if a.epochs > 0 else None
     hist = []
     for ep in range(a.epochs):
         model.train(); perm = torch.randperm(n); tl = 0.0; te = time.time()
@@ -210,11 +245,78 @@ def main() -> int:
         print(f"epoch {ep + 1}/{a.epochs} train {tl / n:.4f} val {vl:.4f} ({time.time() - te:.0f} s, total {(time.time() - t0) / 60:.1f} min)", flush=True)
         if time.time() - t0 > a.minutes * 60:
             print("time budget reached", flush=True); break
+    if a.rollout > 1:
+        foot_ix = [names.index(p) for p in FEET]
+        rollout(model, a, (Xn, Yn, Gn, keep), (Xvn, Yvn, Gvn, keepv), stats, P, pose0, foot_ix, hist, t0)
     if a.quant == "int8":
         qat(model, a, Xn, Yn, Gn, Xvn, Yvn, Gvn, hist, t0, pose0)
     b0 = clips[0][1]
     export(model, stats, names, b0, a, hist, len(X), len(Xv), sorted(val_names), standing_pose(X, P, ix["Hips"]), gait_speeds(clips, ix))
     return 0
+
+
+def load_exported(folder: Path) -> dict:
+    """Float tensors of an exported network (int8 expert weights dequantised)."""
+    meta = json.loads((folder / "humannet.json").read_text()); raw = (folder / "humannet.bin").read_bytes()
+    T = {t["name"]: np.frombuffer(raw, np.int8 if t.get("dtype") == "i8" else np.float16, count=int(np.prod(t["shape"])), offset=t["offset"]).astype(np.float32).reshape(t["shape"]) for t in meta["tensors"]}
+    for k in [k for k in T if k.endswith(".scale")]:
+        T[k[:-6]] = T[k[:-6]] * T.pop(k)[:, None, :]
+    return T
+
+
+def rollout(model, a, train, val, stats, P, pose0, foot_ix, hist, t0):
+    """Autoregressive fine-tuning. At run time the network is fed its own predicted pose, frame after frame; trained
+    only on recorded poses it can drift into states it never saw (a run decays into jogging on the spot). Here each
+    sample is a = a.rollout frames of one recording: the first step sees the recorded pose, every later step the
+    pose the network itself predicted (path and labels stay recorded), and the loss covers all steps, back-propagated
+    through the whole sequence."""
+    K = a.rollout
+    mx, sx = (torch.from_numpy(np.asarray(v[pose0:pose0 + P * 6], np.float32)) for v in stats["x"])
+    my, sy = (torch.from_numpy(np.asarray(v[:P * 6], np.float32)) for v in stats["y"])
+    mg, sg = (torch.from_numpy(np.asarray(v[:12], np.float32)) for v in stats["g"])
+    fsel = torch.tensor([P * 3 + j * 3 + c for j in foot_ix for c in range(3)])
+
+    def starts_of(keep):
+        ok = np.ones(len(keep), bool)
+        for k in range(1, K):
+            ok[:-k] &= keep[k:] == keep[:-k]
+        ok[len(keep) - K + 1:] = False
+        return torch.from_numpy(np.where(ok)[0])
+
+    def run(Xn, Yn, Gn, b, noise):
+        loss, prev = 0.0, None
+        for k in range(K):
+            idx = b + k; xb = Xn[idx].clone(); gb = Gn[idx].clone()
+            if prev is None:
+                if noise > 0:
+                    xb[:, pose0:] += noise * torch.randn_like(xb[:, pose0:])
+            else:
+                pose = prev[:, :P * 6] * sy + my
+                xb[:, pose0:pose0 + P * 6] = (pose - mx) / sx
+                gb[:, :12] = (pose[:, fsel] - mg) / sg
+            pred = model(gb, xb); loss = loss + nn.functional.mse_loss(pred, Yn[idx]); prev = pred
+        return loss / K
+
+    Xn, Yn, Gn, keep = train; Xvn, Yvn, Gvn, keepv = val
+    st, stv = starts_of(keep), starts_of(keepv)
+    spe = max(1, len(Xn) // (a.batch * K))
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr * 0.2, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=a.rollout_epochs * spe)
+    def rval():
+        model.eval()
+        with torch.no_grad():
+            b = stv[torch.randperm(len(stv), generator=torch.Generator().manual_seed(1))[:4096]]
+            return float(run(Xvn, Yvn, Gvn, b, 0.0))
+    print(f"rollout {K}: {len(st)} sequences; val rollout loss {rval():.4f}", flush=True)
+    for ep in range(a.rollout_epochs):
+        model.train(); te = time.time(); tl = 0.0; perm = torch.randperm(len(st))
+        for s in range(spe):
+            b = st[perm[s * a.batch:(s + 1) * a.batch]]
+            loss = run(Xn, Yn, Gn, b, a.noise)
+            opt.zero_grad(set_to_none=True); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step(); sched.step(); tl += loss.item()
+        vr = rval(); vl = val_loss(model, Xvn, Yvn, Gvn)
+        hist.append({"epoch": len(hist) + 1, "train": tl / spe, "val": vl, "val_rollout": vr, "seconds": time.time() - te, "rollout": K})
+        print(f"rollout epoch {ep + 1}/{a.rollout_epochs} train {tl / spe:.4f} val {vl:.4f} val rollout {vr:.4f} ({time.time() - te:.0f} s, total {(time.time() - t0) / 60:.1f} min)", flush=True)
 
 
 def export(model, stats, names, bvh, a, hist, ntrain, nval, val_names, start_pose, speeds):
@@ -242,9 +344,9 @@ def export(model, stats, names, bvh, a, hist, ntrain, nval, val_names, start_pos
                        "y": "positions P x3, velocities P x3, root velocity x,z (m/s), yaw rate (rad/s), 6 future samples x (pos2, facing2, vel2), 4 contacts (L heel, L ball, R heel, R ball)",
                        "g": "foot velocities 4x3, root velocity 2, path velocity at +0.5 s and +1 s (2+2), facing at +0.5 s and +1 s (2+2), labels now and at +0.5 s"},
             "start_pose": start_pose,
-            "training": {"styles": a.styles.split(","), "samples": ntrain, "val_samples": nval, "val_clips": val_names, "history": hist, "mirrored": True},
-            "data": "100STYLE motion capture (Mason, Starke, Komura, I3D 2022), CC BY 4.0",
-            "license": "Weights derived from CC BY 4.0 data (100STYLE): CC BY 4.0, attribute the dataset authors"}
+            "training": {"styles": a.styles.split(",") + (["CMU walks and runs"] if a.cmu else []), "rollout": a.rollout, "samples": ntrain, "val_samples": nval, "val_clips": val_names, "history": hist, "mirrored": True},
+            "data": "100STYLE motion capture (Mason, Starke, Komura, I3D 2022), CC BY 4.0" + ("; CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu, free for all uses), BVH conversion by B. Hahne" if a.cmu else ""),
+            "license": "Weights derived from CC BY 4.0 data (100STYLE) and the CMU motion capture database (free for all uses): CC BY 4.0, attribute the dataset authors"}
     (out / "humannet.json").write_text(json.dumps(meta))
     print(f"exported {off / 1e6:.2f} MB -> {out}", flush=True)
 

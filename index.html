@@ -59,6 +59,7 @@ import * as THREE from 'three';
 import { readMovyNet } from './runtime/web/gguf.js';
 import { DogNet, NeuralAnimal } from './runtime/web/animalnet.js';
 import { NeuralHuman } from './runtime/web/humannet.js';
+import { loadHumanModel } from './runtime/web/humanmesh.js';
 import { ANIMAL_MODELS, loadAnimalModel } from './runtime/web/animalmesh.js';
 
 const $ = (s) => document.querySelector(s);
@@ -150,7 +151,11 @@ async function setAnimal(key) {
   $('#err').textContent = '';
   const xz = animal ? animal.worldXZ() : [0, 0], yaw = animal ? animal.yaw : 0;
   let next;
-  if (key === 'human') { next = new NeuralHuman(THREE, scene, await loadHumanNet()); next.isHuman = true; }
+  if (key === 'human') {
+    let model = null;
+    try { model = await loadHumanModel(THREE, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }
+    next = new NeuralHuman(THREE, scene, await loadHumanNet(), { model }); next.isHuman = true;
+  }
   else {
     let model = null;
     try { model = await loadAnimalModel(THREE, key, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }

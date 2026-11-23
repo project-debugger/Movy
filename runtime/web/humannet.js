@@ -1,12 +1,16 @@
-// Human locomotion: Movy's human network (training/train_human.py, 100STYLE motion capture) driving a clothed body.
+// Human locomotion: Movy's human network (training/train_human.py: 100STYLE and CMU motion capture) driving a realistic
+// clothed character (humanmesh.js, MakeHuman CC0 assets) or, without one, a body built from shapes.
 // The same mode-adaptive network as the animals (DogNet: gating network + expert MLPs, WebAssembly SIMD), with a
 // biped controller: the player's move direction and an optional facing direction become a 2 s path (spring-smoothed,
 // blended with the network's own prediction), the network steps at 60 Hz, feet are planted from its heel / ball
 // contacts with two-bone leg IK, and the rendered pose is interpolated between steps with C1-continuous Hermite curves.
 //
-//   const human = new NeuralHuman(THREE, scene, net);           // net = new DogNet(meta, buffer) from models/Movy-Humans.gguf
+//   const human = new NeuralHuman(THREE, scene, net, { model });  // net = new DogNet(meta, buffer) from models/Movy-Humans.gguf,
+//                                                                 // model = await loadHumanModel(THREE, fetchBuffer) (optional)
 //   human.update({ move: [x, z], gait: 'walk' | 'run' | 'sprint', face: null | [x, z] }, dt);
 //   (face: keep looking that way while moving - strafing and walking backwards; null faces the travel direction)
+
+import { HumanRig } from './humanmesh.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -36,7 +40,8 @@ export class NeuralHuman {
     this.scale = opts.scale || 1; this.size = 1.0 * this.scale; // hip height: frames the camera like the animals
     this.root = new THREE.Group(); scene.add(this.root);
     this.style = opts.style || {};
-    this.buildBody();
+    if (opts.model) this.rig = new HumanRig(THREE, opts.model, this.root, this.ix, m.start_pose);
+    else this.buildBody();
     this.reset(0, 0, 0);
   }
   // ---------------------------------------------------------------- state
@@ -355,6 +360,7 @@ export class NeuralHuman {
     m.bind(new T.Skeleton(bones)); this.root.add(m); this.torso = { mesh: m, bones };
   }
   render(W) {
+    if (this.rig) { this.rig.pose(W, this.glance); return; }
     const T = this.tmp, S = this.scale, V = (j, out) => out.set(W[j * 3], W[j * 3 + 1], W[j * 3 + 2]);
     const blob = (o, p, fwd, up, rx, ry, rz) => { // ellipsoid at p: z along fwd, y along up (uses T.x, T.y, T.z, T.m)
       T.z.copy(fwd).normalize(); T.x.crossVectors(up, T.z).normalize(); T.y.crossVectors(T.z, T.x); T.m.makeBasis(T.x, T.y, T.z);
