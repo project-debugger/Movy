@@ -198,6 +198,7 @@ export class NeuralAnimal {
   }
   // ---------------------------------------------------------------- state
   reset(x, z, yaw) {
+    this.prevPos = null; this.rXZ = null;
     const P = this.P, m = this.net.meta;
     this.pos = [x, z]; this.yaw = yaw; this.rootVel = [0, 0]; this.lieS = 0; this.rearAt = -10;
     // start from a neutral standing pose: the mean pose the network was trained on
@@ -217,6 +218,7 @@ export class NeuralAnimal {
   }
   teleport(x, z, yaw) { this.reset(x / this.scale, z / this.scale, yaw); }
   worldXZ() { return [this.pos[0] * this.scale, this.pos[1] * this.scale]; }
+  renderXZ() { return this.rXZ || this.worldXZ(); }
   dispose() { this.root.removeFromParent(); }
   setVisible(v) { this.root.visible = v; }
   placeFeet() { /* the network plants the feet itself */ }
@@ -236,11 +238,13 @@ export class NeuralAnimal {
     this.acc += dt * this.timeScale;
     const step = 1 / 60; let n = 0;
     while (this.acc >= step && n < 4) {
-      this.prev2World = this.prevWorld; this.prevWorld = this.world; this.prevPawS = this.pawS.slice();
+      this.prev2World = this.prevWorld; this.prevWorld = this.world; this.prevPawS = this.pawS.slice(); this.prevPos = this.pos.slice();
       this.step(step); this.acc -= step; n++;
     }
     if (n === 4) this.acc = 0;
     const f = clamp(this.acc / step, 0, 1);
+    // where the body is drawn this frame (between the last two steps), for a camera to follow
+    const pp = this.prevPos || this.pos; this.rXZ = [lerp(pp[0], this.pos[0], f) * this.scale, lerp(pp[1], this.pos[1], f) * this.scale];
     for (let k = 0; k < 4; k++) this.pawW[k] = lerp(this.prevPawS[k], this.pawS[k], f);
     this.render(this.prevWorld, this.world, f, dt);
   }

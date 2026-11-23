@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Movy human rig smoothness</title></head>
+<body>
+<pre id="out">running…</pre>
+<script type="importmap">{ "imports": { "three": "../runtime/web/vendor/three/three.module.min.js", "three/addons/": "../runtime/web/vendor/three/addons/" } }</script>
+<script type="module">
+// How smooth the realistic human looks: drives the character (assets/models/human.glb) either from the human network
+// walking / running straight, or straight from recorded motion capture (tools/.runs/worldclips.json, the reference:
+// real motion), and measures per bone
+//   jitter: RMS angle (degrees) between each frame's world rotation and the midpoint of its neighbours' (a smooth
+//           motion at 60 frames a second stays well under a degree; frame-to-frame shake shows up here)
+//   yaw: how far the head and pelvis swing left-right (standard deviation of their facing, degrees) walking straight
+// plus pelvis shake (mm, the same midpoint test on its position) and foot re-steps per second.
+//   node tools/bench.mjs --page tools/bench_human_rig.html --animals human --model models/Movy-Humans.gguf [--query '&hz=120']
+import * as THREE from 'three';
+const q = new URLSearchParams(location.search), rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/Movy-Humans.gguf', hz = +(q.get('hz') || 60);
+const { readMovyNet } = await import(`${rt}/gguf.js`);
+const { DogNet } = await import(`${rt}/animalnet.js`);
+const { NeuralHuman } = await import(`${rt}/humannet.js`);
+const { loadHumanModel } = await import(`${rt}/humanmesh.js`);
+const fetchBuffer = async (p) => (await fetch(p)).arrayBuffer();
+try {
+  const buf = await (await fetch(modelUrl.startsWith('/') ? modelUrl : '../' + modelUrl)).arrayBuffer(), { meta, buffer } = readMovyNet(buf);
+  const net = new DogNet(meta, buffer), scene = new THREE.Scene();
+  const h = new NeuralHuman(THREE, scene, net, { model: await loadHumanModel(THREE, fetchBuffer, '../assets/models/human.glb') });
+  const rig = h.rig, BONES = ['pelvis', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l', 'thigh_l', 'calf_l', 'foot_l', 'ball_l'];
+  const v = new THREE.Vector3(), fq = new THREE.Quaternion();
+  const record = () => { rig.scene.updateMatrixWorld(true); const r = { q: {}, p: rig.b.pelvis.getWorldPosition(new THREE.Vector3()) };
+    for (const n of BONES) r.q[n] = rig.b[n].getWorldQuaternion(new THREE.Quaternion()); return r; };
+  const yawOf = (qq) => { v.set(0, 0, 1).applyQuaternion(qq); return Math.atan2(v.x, v.z); };
+  const metrics = (frames) => {
+    const out = { jitter_deg: {} };
+    for (const n of BONES) {
+      let s = 0, k = 0;
+      for (let t = 1; t < frames.length - 1; t++) { fq.copy(frames[t - 1].q[n]).slerp(frames[t + 1].q[n], 0.5); s += frames[t].q[n].angleTo(fq) ** 2; k++; }
+      out.jitter_deg[n] = +(Math.sqrt(s / k) * 57.3).toFixed(3);
+    }
+    let s = 0; for (let t = 1; t < frames.length - 1; t++) s += frames[t].p.clone().sub(frames[t - 1].p.clone().add(frames[t + 1].p).multiplyScalar(0.5)).lengthSq();
+    out.pelvis_shake_mm = +(Math.sqrt(s / (frames.length - 2)) * 1000).toFixed(3);
+    for (const n of ['head', 'pelvis', 'spine_03']) {
+      const ys = frames.map((f) => yawOf(f.q[n])), m = Math.atan2(ys.reduce((a, y) => a + Math.sin(y), 0), ys.reduce((a, y) => a + Math.cos(y), 0));
+      out[`${n}_yaw_sd_deg`] = +(Math.sqrt(ys.reduce((a, y) => a + Math.atan2(Math.sin(y - m), Math.cos(y - m)) ** 2, 0) / ys.length) * 57.3).toFixed(2);
+    }
+    out.mean_jitter_deg = +(Object.values(out.jitter_deg).reduce((a, b) => a + b, 0) / BONES.length).toFixed(3);
+    return out;
+  };
+  const res = { hz };
+  // the network, walking and running straight (warmed up first), at the given display rate
+  for (const g of ['walk', 'run']) {
+    h.teleport(0, 0, 0); const frames = []; let res0 = 0;
+    const st = h.step.bind(h); h.step = (dt) => { const b = h.locks.map((L) => L.re); st(dt); h.locks.forEach((L, i) => { if (L.re && !b[i]) res0++; }); };
+    for (let i = 0; i < 9 * hz; i++) { h.update({ move: [0, 1], gait: g }, 1 / hz); if (i === 4 * hz) res0 = 0; if (i >= 4 * hz) frames.push(record()); }
+    h.step = st;
+    res[`net_${g}`] = { ...metrics(frames), resteps_per_s: +(res0 / 5).toFixed(2), speed: +h.speed.toFixed(2) };
+  }
+  // recorded motion capture through the same rig (60 fps)
+  try {
+    const clips = await (await fetch('../tools/.runs/worldclips.json')).json();
+    for (const [name, rows] of Object.entries(clips)) {
+      const frames = [];
+      for (const r of rows) { rig.pose(Float32Array.from(r), null, name.includes('run') ? 1 : 0); frames.push(record()); }
+      res[`mocap_${name.replace('.bvh', '')}`] = metrics(frames);
+    }
+  } catch (e) { res.mocap = 'tools/.runs/worldclips.json not found'; }
+  window.RESULT = res; document.getElementById('out').textContent = JSON.stringify(res, null, 1);
+} catch (e) { window.RESULT = { error: String(e && e.stack || e) }; document.getElementById('out').textContent = window.RESULT.error; }
+</script>
+</body>
+</html>

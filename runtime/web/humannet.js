@@ -34,9 +34,11 @@ export class NeuralHuman {
     // starts from a walk, as people break into a run (runFrom: once the body has walked at this speed for a quarter
     // second (averaged speed), the run starts off the next planted foot, about 1.5 s after setting off; see gaitNow).
     // Older 100STYLE-only networks: below ~0.95 m/s they glide instead of stepping, runs 1.9-2.2 m/s.
-    this.speeds = cmu ? { crouch: 1.25, walk: 1.6, run: 3.5, sprint: 4.3, ...opts.speeds } : { crouch: 1.0, walk: 1.2, run: 2.2, sprint: 2.4, ...opts.speeds };
-    this.runFrom = opts.runFrom ?? (cmu ? 0.8 * this.speeds.walk : 0); this.runIn = 0;
+    this.speeds = cmu ? { crouch: 1.25, walk: 1.75, run: 3.5, sprint: 4.3, ...opts.speeds } : { crouch: 1.0, walk: 1.2, run: 2.2, sprint: 2.4, ...opts.speeds };
+    this.runFrom = opts.runFrom ?? (cmu ? 0.7 * this.speeds.walk : 0); this.runIn = 0;
     this.footRoot = opts.footRoot ?? (cmu ? 0.4 : 0); this.runTurn = opts.runTurn ?? (cmu ? 3 : 0);
+    this.straight = opts.straight ?? 0.85; // share of sideways drift taken out walking / running straight
+    this.maxLag = opts.maxLag ?? (cmu ? 0.15 : 0.1); // m: how far a planted foot may fall behind the network's before it re-steps
     this.nL = m.labels.length; this.TS = 6 + this.nL; // path sample: pos 2, facing 2, velocity 2, labels
     // labels each gait asks for: "run" (walk 0 / run 1) and, for networks trained with them, "style:<name>" (the manner of
     // moving: walking is the neutral recording, running the rushed one, so the network never averages a relaxed jog's
@@ -53,7 +55,7 @@ export class NeuralHuman {
   // ---------------------------------------------------------------- state
   reset(x, z, yaw) {
     const P = this.P, m = this.net.meta;
-    this.pos = [x, z]; this.yaw = yaw; this.rootVel = [0, 0]; this.faceYaw = yaw;
+    this.pos = [x, z]; this.yaw = yaw; this.rootVel = [0, 0]; this.faceYaw = yaw; this.prevPos = null; this.rXZ = null; this.faceS = yaw;
     const poseOff = m.offsets.length * (6 + m.labels.length);
     this.pose = new Float32Array(P * 3); this.vel = new Float32Array(P * 3);
     for (let i = 0; i < P * 3; i++) this.pose[i] = m.start_pose ? m.start_pose[i] : this.net.xm[poseOff + i];
@@ -71,6 +73,7 @@ export class NeuralHuman {
   }
   teleport(x, z, yaw) { this.reset(x / this.scale, z / this.scale, yaw); }
   worldXZ() { return [this.pos[0] * this.scale, this.pos[1] * this.scale]; }
+  renderXZ() { return this.rXZ || this.worldXZ(); }
   dispose() { this.root.removeFromParent(); }
   setVisible(v) { this.root.visible = v; }
   get target() { const i = this.ix.Chest2 * 3, w = this.world; return new this.THREE.Vector3(w[i], w[i + 1], w[i + 2]); }
@@ -79,9 +82,14 @@ export class NeuralHuman {
     if (!(dt > 0)) return;
     this.cmd = cmd; this.acc += dt;
     const step = 1 / 60; let n = 0;
-    while (this.acc >= step && n < 4) { this.prev2World = this.prevWorld; this.prevWorld = this.world; this.step(step); this.acc -= step; n++; }
+    while (this.acc >= step && n < 4) { this.prev2World = this.prevWorld; this.prevWorld = this.world; this.prevPos = this.pos.slice(); this.step(step); this.acc -= step; n++; }
     if (n === 4) this.acc = 0;
     const f = clamp(this.acc / step, 0, 1), A = this.prevWorld, B = this.world, C = this.prev2World, W = this.Wi;
+    // where the body is drawn this frame (between the last two steps), for a camera to follow: the root itself moves in
+    // 60 Hz steps, which shook the whole character on screen at other frame rates (1-3 cm a frame at 120 Hz)
+    const pp = this.prevPos || this.pos; this.rXZ = [lerp(pp[0], this.pos[0], f) * this.scale, lerp(pp[1], this.pos[1], f) * this.scale];
+    // facing smoothed over ~0.12 s: what the head holds to (see humanmesh.js)
+    this.faceS = this.faceS === undefined ? this.yaw : this.faceS + wrapA(this.yaw - this.faceS) * (1 - Math.exp(-dt / 0.12));
     // C1 Hermite between the last two steps (tangents: backward differences), so velocities do not jump at 60 Hz
     const f2 = f * f, f3 = f2 * f, h00 = 2 * f3 - 3 * f2 + 1, h10 = f3 - 2 * f2 + f, h01 = 3 * f2 - 2 * f3, h11 = f3 - f2;
     for (let i = 0; i < W.length; i++) { const a = A[i], b = B[i]; W[i] = h00 * a + h10 * (a - C[i]) + h01 * b + h11 * (b - a); }
@@ -215,7 +223,16 @@ export class NeuralHuman {
       vRx = lerp(vRx, sx, k); vRz = lerp(vRz, sz, k);
       yawRate *= 1 - k * (1 - clamp((Math.abs(yawRate) - 0.15) / 0.35, 0, 1));
     }
-    const wvx = c * vRx + s * vRz, wvz = -s * vRx + c * vRz, oldPos = this.pos.slice(), oldYaw = this.yaw;
+    let wvx = c * vRx + s * vRz, wvz = -s * vRx + c * vRz; const oldPos = this.pos.slice(), oldYaw = this.yaw;
+    // straight lines: walking straight, the network crabs a little (its travel 2-3 degrees off its facing: 35 cm sideways
+    // over 8 s, weaving 9 cm). While facing and travel agree with the asked direction (not turning, not strafing), most
+    // of the sideways part of the body's motion is taken out; the body's own sway stays in the pose
+    const dvm = Math.hypot(des.v[0], des.v[1]);
+    if (des.moving && dvm > 0.3 && !this.cmd?.face) {
+      const ux = des.v[0] / dvm, uz = des.v[1] / dvm, along = wvx * ux + wvz * uz, lx = wvx - along * ux, lz = wvz - along * uz;
+      const turn = Math.abs(wrapA(des.yaw - this.yaw)), k = this.straight * (1 - clamp((turn - 0.1) / 0.25, 0, 1));
+      wvx -= k * lx; wvz -= k * lz; this.travelDir = k > 0 ? [ux, uz] : null;
+    } else this.travelDir = null;
     this.pos[0] += wvx * dt; this.pos[1] += wvz * dt; this.yaw = wrapA(this.yaw + yawRate * dt); this.rootVel = [wvx, wvz];
     const c1 = Math.cos(this.yaw), s1 = Math.sin(this.yaw);
     this.future = fut.map(() => {
@@ -261,6 +278,7 @@ export class NeuralHuman {
       // the slide as a velocity (m/s), capped and smoothed over ~0.08 s so contact changes do not jolt the body
       let cx = 0, cz = 0;
       if (sw > 0) { const k = kf * Math.min(1, sw); cx = k * sx / sw / dt; cz = k * sz / sw / dt; const cm = Math.hypot(cx, cz), cap = 0.8 * this.scale; if (cm > cap) { cx *= cap / cm; cz *= cap / cm; } }
+      if (this.travelDir) { const [ux, uz] = this.travelDir, a = cx * ux + cz * uz; cx = a * ux; cz = a * uz; } // along the travel only: it must not push the body sideways
       const cs = this.footCorr || (this.footCorr = [0, 0]), e = 1 - Math.exp(-dt / 0.08);
       cs[0] += (cx - cs[0]) * e; cs[1] += (cz - cs[1]) * e;
       this.pos[0] -= cs[0] * dt; this.pos[1] -= cs[1] * dt; fvx -= cs[0]; fvz -= cs[1];
@@ -320,12 +338,12 @@ export class NeuralHuman {
     const drop = sh.x * 0.012 * S; w[ix.LeftHip * 3 + 1] += drop; w[ix.RightHip * 3 + 1] -= drop;
   }
   // Foot planting: while the heel or the ball of a foot is on the ground (network contacts), that foot stays where it
-  // landed; if the network's foot gets 10 cm away (it turns the body on planted feet in sharp turns) the foot takes a
-  // quick small step there instead of sliding; the ankle target follows the planted
+  // landed; if the network's foot gets maxLag (10-15 cm) away (it turns the body on planted feet in sharp turns) the foot
+  // takes a quick small step there instead of sliding; the ankle target follows the planted
   // heel, or hangs from the planted ball when the heel has lifted (push-off), and the leg is re-solved with two-bone
   // IK, the knee bending in its own plane. On lift-off the remaining offset fades out quickly while the foot is moving.
   plantFeet(w, dt) {
-    const S = this.scale, maxLag = (globalThis.MOVY_HUMAN_MAXLAG ?? 0.1) * S, ix = this.ix;
+    const S = this.scale, maxLag = (globalThis.MOVY_HUMAN_MAXLAG ?? this.maxLag ?? 0.1) * S, ix = this.ix;
     for (let side = 0; side < 2; side++) {
       const sd = side ? 'Right' : 'Left', h = ix[`${sd}Hip`], k = ix[`${sd}Knee`], a = ix[`${sd}Ankle`], t = ix[`${sd}Toe`], e = ix[`${sd}ToeEnd`];
       const L = this.locks[side], heel = this.contacts[side * 2], ball = this.contacts[side * 2 + 1], on = Math.max(heel, ball);
@@ -336,7 +354,7 @@ export class NeuralHuman {
       if (L.on && L.re) {
         // a quick re-step: the foot lifts a little and is placed where the network's foot now is (instead of sliding)
         L.re.u = Math.min(1, L.re.u + dt / L.re.dur); const e2 = L.re.u * L.re.u * (3 - 2 * L.re.u);
-        gx = lerp(L.re.a[0], Ax, e2); gz = lerp(L.re.a[1], Az, e2); lift = 0.045 * S * Math.sin(Math.PI * L.re.u);
+        gx = lerp(L.re.a[0], Ax, e2); gz = lerp(L.re.a[1], Az, e2); lift = 0.03 * S * Math.sin(Math.PI * L.re.u);
         if (L.re.u >= 1) { L.re = null; L.a = [Ax, Az]; L.t = [Tx, Tz]; }
       } else if (L.on) {
         // heel strike before the ball is down: the ball follows the foot's shape; once down it stays
@@ -344,7 +362,9 @@ export class NeuralHuman {
         // the network's foot moves on while planted (it turns the body on its feet in sharp turns): rather than sliding
         // the planted foot after it, take a quick small step to where it should be once it falls stepLag behind
         const dx = Tx - L.t[0], dz = Tz - L.t[1], d = Math.hypot(dx, dz);
-        if (d > maxLag) L.re = { u: 0, dur: 0.18, a: L.a.slice() };
+        // (pushing off - heel up, ball down - the foot is about to lift anyway: a re-step there is a visible hop, so the
+        // ball stays pinned unless the foot falls twice as far behind)
+        if (d > maxLag * (heel < 0.5 ? 2 : 1)) L.re = { u: 0, dur: 0.2, a: L.a.slice() };
         // heel down: the ankle stays; heel up (push-off): the ankle rolls about the planted ball with the network's foot
         const hw = clamp((heel - 0.3) / 0.4, 0, 1), px = L.t[0] + (Ax - Tx), pz = L.t[1] + (Az - Tz);
         gx = lerp(px, L.a[0], hw); gz = lerp(pz, L.a[1], hw); L.a[0] = gx; L.a[1] = gz;
@@ -443,7 +463,8 @@ export class NeuralHuman {
     if (this.rig) {
       // hands close loosely as the body speeds up into a run
       this.grip = (this.grip ?? 0) + (clamp(((this.speedAvg ?? 0) / this.scale - 1.8) / 1.2, 0, 1) - (this.grip ?? 0)) * 0.05;
-      this.rig.pose(W, this.glance, this.grip); return;
+      const g = this.glance, look = this.look || (this.look = {}); look.yaw = g.yaw; look.pitch = g.pitch; look.face = this.faceS;
+      this.rig.pose(W, look, this.grip); return;
     }
     const T = this.tmp, S = this.scale, V = (j, out) => out.set(W[j * 3], W[j * 3 + 1], W[j * 3 + 2]);
     const blob = (o, p, fwd, up, rx, ry, rz) => { // ellipsoid at p: z along fwd, y along up (uses T.x, T.y, T.z, T.m)

@@ -79,13 +79,13 @@ export class HumanRig {
       }
     }
     this.pelvisFromHips = this.head.pelvis.clone().sub(this.head.thigh_l.clone().add(this.head.thigh_r).multiplyScalar(0.5));
+    this.shrug = 0.5; this.wrist = 0.3; // share of the network's collarbone turn and of its wrist bend that is used
   }
   // segments of the network whose turning (relative to standing) turns a bone: [primary direction, secondary direction]
   relDefs() {
     const d = (a, b) => (G) => G(b).sub(G(a));
     const across = (G) => G('LeftHip').sub(G('RightHip')), acrossS = (G) => G('LeftShoulder').sub(G('RightShoulder'));
     const mix = (k) => (G) => across(G).normalize().multiplyScalar(1 - k).add(acrossS(G).normalize().multiplyScalar(k));
-    const lat = (a, b) => (G) => new this.T.Vector3().crossVectors(this.up, G(b).sub(G(a)));  // a foot's left, level
     return {
       pelvis: (G) => [d('Hips', 'Chest')(G), across(G)],
       spine_01: (G) => [d('Chest', 'Chest2')(G), mix(0.33)(G)],
@@ -95,10 +95,12 @@ export class HumanRig {
       head: (G) => [d('Head', 'HeadEnd')(G), acrossS(G)],
       clavicle_l: (G) => [d('LeftCollar', 'LeftShoulder')(G), d('Chest3', 'Neck')(G)],
       clavicle_r: (G) => [d('RightCollar', 'RightShoulder')(G), d('Chest3', 'Neck')(G)],
-      foot_l: (G) => [d('LeftAnkle', 'LeftToe')(G), lat('LeftAnkle', 'LeftToe')(G)],
-      foot_r: (G) => [d('RightAnkle', 'RightToe')(G), lat('RightAnkle', 'RightToe')(G)],
-      ball_l: (G) => [d('LeftToe', 'LeftToeEnd')(G), lat('LeftAnkle', 'LeftToe')(G)],
-      ball_r: (G) => [d('RightToe', 'RightToeEnd')(G), lat('RightAnkle', 'RightToe')(G)],
+      // feet: their side axis is the hips' (up x toe direction flips when a foot points down, at push-off and in a
+      // running swing: 7-16 degrees of frame-to-frame foot shake)
+      foot_l: (G) => [d('LeftAnkle', 'LeftToe')(G), across(G)],
+      foot_r: (G) => [d('RightAnkle', 'RightToe')(G), across(G)],
+      ball_l: (G) => [d('LeftToe', 'LeftToeEnd')(G), across(G)],
+      ball_r: (G) => [d('RightToe', 'RightToeEnd')(G), across(G)],
     };
   }
   // rotation whose y axis is p and x axis is s made perpendicular to p
@@ -131,8 +133,22 @@ export class HumanRig {
     // the recorded walkers watch the floor ahead (the head tips 20-30 degrees down at a walk): a downward gaze beyond
     // ~7 degrees is mostly taken back, so the character looks ahead
     {
-      const f = t[0].set(0, 0, 1).applyQuaternion(qW.head), el = Math.asin(Math.max(-1, Math.min(1, f.y))), lim = -0.12;
-      if (el < lim) { const side = t[1].set(1, 0, 0).applyQuaternion(qW.head); qW.head.premultiply(this.q1.setFromAxisAngle(side, -0.8 * (el - lim))); }
+      // (and running, the recorded runners raise the chin: an upward gaze beyond ~4 degrees likewise)
+      const f = t[0].set(0, 0, 1).applyQuaternion(qW.head), el = Math.asin(Math.max(-1, Math.min(1, f.y))), lo = -0.12, hi = 0.07;
+      const ex = el < lo ? el - lo : el > hi ? el - hi : 0;
+      if (ex) { const side = t[1].set(1, 0, 0).applyQuaternion(qW.head); qW.head.premultiply(this.q1.setFromAxisAngle(side, 0.8 * ex)); } // (+ about the left axis tips the face down)
+    }
+    // a steady head, as in games: the network gives the head no turn of its own (it follows the shoulders, which swing
+    // 7 degrees either way running), so neck and head turn back toward where the body travels (look.face, the
+    // smoothed facing) and the head is kept level; the chest keeps a little of its counter-swing
+    if (look && look.face !== undefined) {
+      const fy = look.face;
+      for (const [n, k] of [['spine_03', 0.25], ['neck_01', 0.55], ['head', 0.85]]) {
+        const f = t[0].set(0, 0, 1).applyQuaternion(qW[n]), dy = Math.atan2(Math.sin(fy - Math.atan2(f.x, f.z)), Math.cos(fy - Math.atan2(f.x, f.z)));
+        qW[n].premultiply(this.q1.setFromAxisAngle(this.up, k * dy));
+      }
+      const side = t[1].set(1, 0, 0).applyQuaternion(qW.head), fwd = t[2].set(0, 0, 1).applyQuaternion(qW.head), roll = Math.asin(Math.max(-1, Math.min(1, side.y)));
+      qW.head.premultiply(this.q1.setFromAxisAngle(fwd, -0.7 * roll));
     }
     if (look && (look.yaw || look.pitch)) {
       const up = t[0].set(0, 1, 0).applyQuaternion(qW.head), side = t[1].set(1, 0, 0).applyQuaternion(qW.head);
@@ -158,14 +174,37 @@ export class HumanRig {
       this.dir(`thigh_${sd}`, knee.clone().sub(hip), pole, qW[`thigh_${sd}`]);
       this.dir(`calf_${sd}`, ankle.clone().sub(knee), pole, qW[`calf_${sd}`]);
     }
+    // shoulders: half the recorded shrug (CMU's runners heave them up 15-20 degrees; the shirt then bunches up over them)
+    for (const n of ['clavicle_l', 'clavicle_r']) {
+      const loc = this.q1.copy(qW.spine_03).invert().multiply(qW[n]);
+      loc.slerp(this.q2.identity(), 1 - this.shrug); qW[n].copy(qW.spine_03).multiply(loc);
+    }
     // arms
     const back = t[7].set(0, 0, -1).applyQuaternion(qW.spine_03);
+    const down = t[8].set(0, -1, 0).applyQuaternion(qW.spine_03), swing = 1 - 0.25 * grip;
     for (const sd of ['l', 'r']) {
-      const S = sd === 'l' ? 'Left' : 'Right', sh = G(`${S}Shoulder`), el = G(`${S}Elbow`), wr = G(`${S}Wrist`), we = G(`${S}WristEnd`);
+      const S = sd === 'l' ? 'Left' : 'Right', sh = G(`${S}Shoulder`);
+      let el = G(`${S}Elbow`), wr = G(`${S}Wrist`), we = G(`${S}WristEnd`);
+      if (swing < 1) {
+        // running, the arms pump in a tighter arc (75% of the recorded swing about hanging straight down; the
+        // recorded runners swing their hands up to the chin and far back, which also strained the shoulders' skin):
+        // the whole arm turns together, so the elbow keeps its bend
+        const ua = el.clone().sub(sh).normalize(), tgt = down.clone().lerp(ua, swing).normalize(), r = this.q2.setFromUnitVectors(ua, tgt);
+        el = el.sub(sh).applyQuaternion(r).add(sh); wr = wr.sub(sh).applyQuaternion(r).add(sh); we = we.sub(sh).applyQuaternion(r).add(sh);
+        // and the elbows bend at most ~95 degrees, so the forearms pump forward rather than up to the chin
+        const u = el.clone().sub(sh).normalize(), f = wr.clone().sub(el), fl = f.length(); f.multiplyScalar(1 / (fl || 1));
+        const flex = Math.acos(Math.max(-1, Math.min(1, u.dot(f)))), mx = (95 + 85 * (1 - grip)) * Math.PI / 180;
+        if (flex > mx) {
+          const axis = new T.Vector3().crossVectors(u, f).normalize(), r2 = this.q2.setFromAxisAngle(axis, mx - flex);
+          wr = wr.sub(el).applyQuaternion(r2).add(el); we = we.sub(el).applyQuaternion(r2).add(el);
+        }
+      }
       const elbowDir = this.bend(sh, el, wr, back, t[6]);
       this.dir(`upperarm_${sd}`, el.clone().sub(sh), elbowDir, qW[`upperarm_${sd}`]);
       this.dir(`lowerarm_${sd}`, wr.clone().sub(el), elbowDir, qW[`lowerarm_${sd}`]);
-      this.dir(`hand_${sd}`, we.clone().sub(wr), elbowDir, qW[`hand_${sd}`]);
+      // the wrist stays mostly in line with the forearm: the recorded hand points are noisy (flopping hands)
+      const fore = wr.clone().sub(el).normalize(), hand = we.clone().sub(wr).normalize();
+      this.dir(`hand_${sd}`, fore.lerp(hand, this.wrist), elbowDir, qW[`hand_${sd}`]);
     }
     // world -> local, parents first; fingers keep their relaxed curl
     for (const n of this.order) {

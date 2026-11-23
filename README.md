@@ -153,6 +153,22 @@ current pose + joint velocities ──────────────┘   
   loose at the tip, and the body's acceleration pushes it the other way: tails lag turns, whip and bob with the
   stride instead of moving like a rigid handle.
 - **Soft IK.** The human legs never ask for a fully straight knee (the solution snaps there); the target is eased in.
+- **Steady on screen.** The camera follows where the body is drawn (interpolated between the 60 Hz network steps)
+  on a critically damped spring with the body's velocity fed forward; it used to follow the network's own position,
+  which moves in 60 Hz steps, so on a 120 Hz phone the whole character shook 1-3 cm a frame. Measured relative to the
+  camera at 120 Hz with uneven frame times: walking 11.4 → 0.08 mm, running 28.6 → 0.22 mm, a running dog 23.8 →
+  0.13 mm; the camera trails by under 2 mm.
+- **A game-steady human** (`humanmesh.js`, measured with `tools/bench_human_rig.html`): the feet take their side axis
+  from the hips (up × toe direction flipped when a foot pointed down: 7-16 degrees of frame-to-frame foot shake, now
+  0.3-0.7); the network gives the head no turn of its own, so neck and head hold the body's smoothed facing and the
+  head stays level (its left-right swing: walking 1.8 → 0.1 degrees, running 7.5 → 2.0); the eyes look ahead (the
+  recorded walkers watch the floor, the runners raise the chin); the shoulders take half the recorded shrug, the
+  wrists stay mostly in line with the forearms (CMU's hand points are noisy), and running the arms pump in a tighter
+  arc with the elbows bent at most ~95 degrees. Average joint jitter: walking 1.37 → 0.30 degrees, running 2.87 → 0.49.
+- **Straight lines.** Walking straight, the network crabbed a little (its travel 2-3 degrees off its facing: 35-53 cm
+  sideways over 8 s, weaving 9-15 cm). While facing and travel agree with the asked direction, 85% of the sideways
+  part of the body's motion is taken out: drift 1 cm, weave under half a centimetre. A planted foot re-steps only when
+  it falls 15 cm behind, and never while pushing off (the foot is about to lift): 1.9 → 0.8 re-steps a second.
 - **Feet that carry the body.** The human network predicts its body's motion and its pose separately, and walking the
   two disagree a little: the body glided on at 0.43 m/s over a planted foot. Part of that glide (40%, walking forward
   at pace or running) is taken off the body's motion and fed back to the network as its own; more slows the walk to
@@ -224,11 +240,11 @@ not just the loss: `node tools/capture.mjs` renders frames from the demo.
 | **Training data** | 100STYLE motion capture (Mason, Starke, Komura 2022), style *Neutral*: forward, backward and sideways walking, standing and free transitions (its 1.3 m/s jogs left out: they shared the run label with real runs and gave the network a stuttering jog to fall into), plus 210 walks, jogs and runs from the CMU Graphics Lab Motion Capture Database (25 subjects, 0.5-4.5 m/s, retargeted; 19 steady runs also looped into 8 s runs), 60 fps, mirrored left/right, about 35 min before mirroring. A run label comes from the heels' duty factor |
 | **Training** | 4 experts of 192 units, 70 epochs over 244,484 samples with input noise 0.05, 16 epochs feeding the network its own predictions (30-frame rollouts, back-propagated 10 frames at a time; the best kept), 2 int8 quantisation-aware epochs; about 15 min on 2 CPU threads. Every 9th recording held out |
 | **Loss** | Validation 0.064 (normalised MSE); rollout loss 0.135 → 0.116 |
-| **Behaviour** | Walks at 1.2-1.4 m/s; runs at 3.57 m/s (speed within ±0.13), sprints at 3.78 m/s, both feet off the ground 59-61% of the time as in a real run, arms pumping and hands closing as it speeds up; from standing it walks a few steps and breaks into a run about 1.5 s after setting off. Turns 90 degrees in 0.65 s walking and through a 90-degree turn at a run without losing it; stops in 0.6 s. Strafing at 0.8-1.0 m/s: facing held within 1-5 degrees, travel direction within 5-14 degrees |
+| **Behaviour** | Walks straight at 1.1-1.3 m/s; runs at 3.57 m/s (speed within ±0.13), sprints at 3.78 m/s, both feet off the ground 59-61% of the time as in a real run, arms pumping and hands closing as it speeds up; from standing it walks a few steps and breaks into a run about 1.5 s after setting off. Turns 90 degrees in 0.65 s walking and through a 90-degree turn at a run without losing it; stops in 0.6 s. Strafing at 0.8-1.0 m/s: facing held within 1-5 degrees, travel direction within 5-14 degrees |
 | **Smoothness** | Joint jerk of the network's own 60 Hz steps about 290 m/s³ walking and 670 m/s³ running (the recordings: 80–650 from slow walk to run) |
 | **Speed** | Network plus controller: 0.21 ms per frame; with the 53-bone character about 0.5 ms |
 | **Intended use** | Real-time human locomotion in games, prototypes and research; commercial use allowed with attribution |
-| **Limitations** | Flat ground; walking and running only (no jumps or actions); walks slower than ~1.2 m/s stutter or glide, so the controller never asks for less; runs below ~3.3 m/s fall between the recorded jogs and runs and stutter, so runs never ask for less (no slow jog); strafing is walking only; a U-turn at full speed slows to a walk before running again. A planted foot still re-steps about twice a second walking (the network's body glides a little over its feet; the controller takes 40% of that glide back) |
+| **Limitations** | Flat ground; walking and running only (no jumps or actions); walks slower than ~1.2 m/s stutter or glide, so the controller never asks for less; runs below ~3.3 m/s fall between the recorded jogs and runs and stutter, so runs never ask for less (no slow jog); strafing is walking only. A planted foot still re-steps about once every 1-2 seconds walking (the network's body glides a little over its feet; the controller takes 40% of that glide back along the travel) |
 | **Licence** | Weights: CC BY 4.0 ([MODEL_LICENSE](MODEL_LICENSE)). Code: Apache-2.0 ([LICENSE](LICENSE)) |
 
 ## Train your own
@@ -267,6 +283,7 @@ Both scripts take `--experts`, `--hidden`, `--batch`, `--threads`, `--noise` (no
 node tools/bench.mjs                                   # all animals: cost split, smoothness, paw sliding, turn / stop times
 node tools/bench.mjs --model other.gguf --rt path/to/runtime/web --animals dog,horse   # compare a model or runtime
 node tools/bench.mjs --page tools/bench_human.html --animals human --model models/Movy-Humans.gguf
+node tools/bench.mjs --page tools/bench_human_rig.html --animals human --model models/Movy-Humans.gguf  # character jitter vs motion capture
 node tools/capture.mjs --animal horse --keys KeyD,ShiftLeft --seconds 1 --every 4 --out /tmp/frames   # frames (or --mp4)
 node tools/profile.mjs --animal horse                  # CPU profile, top functions
 ```

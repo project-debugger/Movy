@@ -179,12 +179,22 @@ sel.addEventListener('change', () => setAnimal(sel.value).then(() => sel.blur())
 await setAnimal(sel.value);
 
 // ---- loop
-let last = performance.now(), cost = 0;
+let last = performance.now(), cost = 0; const camF = { who: null };
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (animal) {
     const t0 = performance.now(); animal.update(command(), dt); cost += (performance.now() - t0 - cost) * 0.05;
-    const [x, z] = animal.worldXZ(), size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = cam.look ?? (animal.isHuman ? 1.0 : size * 0.7);
+    // the camera follows where the body is drawn (interpolated between network steps) on a critically damped spring
+    // with its velocity fed forward: smooth like a game camera, without trailing behind a runner
+    const [tx, tz] = animal.renderXZ ? animal.renderXZ() : animal.worldXZ();
+    if (camF.who !== animal || Math.hypot(tx - camF.x, tz - camF.z) > 5) Object.assign(camF, { who: animal, x: tx, z: tz, vx: 0, vz: 0, px: tx, pz: tz, gx: tx, gz: tz, tvx: 0, tvz: 0 });
+    { const w = 2 / 0.18, e = Math.exp(-w * dt), tvx = (tx - camF.px) / Math.max(dt, 1e-3), tvz = (tz - camF.pz) / Math.max(dt, 1e-3); camF.px = tx; camF.pz = tz;
+      camF.tvx = (camF.tvx ?? 0) + (tvx - (camF.tvx ?? 0)) * (1 - Math.exp(-dt / 0.25)); camF.tvz = (camF.tvz ?? 0) + (tvz - (camF.tvz ?? 0)) * (1 - Math.exp(-dt / 0.25));
+      // in the target's moving frame the offset decays as an unforced critically damped spring
+      for (const [p, v, g, tp, tv] of [['x', 'vx', 'gx', tx, camF.tvx], ['z', 'vz', 'gz', tz, camF.tvz]]) {
+        const j0 = camF[p] - (camF[g] ?? tp), j1 = camF[v] - tv + j0 * w; camF[p] = tp + (j0 + j1 * dt) * e; camF[v] = tv + (camF[v] - tv - j1 * w * dt) * e; camF[g] = tp;
+      } }
+    const x = camF.x, z = camF.z, size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = cam.look ?? (animal.isHuman ? 1.0 : size * 0.7);
     camera.position.set(x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * d, h + Math.sin(cam.pitch) * d, z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * d);
     camera.lookAt(x, h, z);
     sun.position.set(x + 6, 10, z + 4); sun.target.position.set(x, 0, z);
@@ -192,7 +202,7 @@ renderer.setAnimationLoop((now) => {
   }
   renderer.render(scene, camera);
 });
-window.MOVY = { get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, cam };
+window.MOVY = { get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, cam, camera };
 </script>
 </body>
 </html>
