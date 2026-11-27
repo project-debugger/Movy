@@ -479,7 +479,13 @@ export class NeuralHuman {
         const dx = Tx - L.t[0], dz = Tz - L.t[1], d = Math.hypot(dx, dz);
         // (pushing off - heel up, ball down - the foot is about to lift anyway: a re-step there is a visible hop, so the
         // ball stays pinned unless the foot falls twice as far behind)
-        if (d > maxLag * (heel < 0.5 ? 2 : 1)) L.re = { u: 0, dur: 0.2, a: L.a.slice() };
+        if (this.moves) {
+          // real recorded motion: its feet already stay put; the hold only takes out the few centimetres blends and
+          // steering add, easing toward the recording's foot (~0.4 s) instead of pinning it and snapping it on with a
+          // re-step (which looked like the legs being forced into place)
+          const k = 1 - Math.exp(-dt / 0.4);
+          L.a[0] += (Ax - L.a[0]) * k; L.a[1] += (Az - L.a[1]) * k; L.t[0] += (Tx - L.t[0]) * k; L.t[1] += (Tz - L.t[1]) * k;
+        } else if (d > maxLag * (heel < 0.5 ? 2 : 1)) L.re = { u: 0, dur: 0.2, a: L.a.slice() };
         // heel down: the ankle stays; heel up (push-off): the ankle rolls about the planted ball with the network's foot
         const hw = clamp((heel - 0.3) / 0.4, 0, 1), px = L.t[0] + (Ax - Tx), pz = L.t[1] + (Az - Tz);
         gx = lerp(px, L.a[0], hw); gz = lerp(pz, L.a[1], hw); L.a[0] = gx; L.a[1] = gz;

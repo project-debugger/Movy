@@ -106,6 +106,15 @@ def main() -> int:
         dy = np.arctan2(np.sin(np.diff(yaw, append=2 * yaw[-1] - yaw[-2])), np.cos(np.diff(yaw, append=2 * yaw[-1] - yaw[-2])))
         tag = "jump" if name.endswith("_jump.bvh") else "crouch" if name.startswith("Crouched_") else "loco"
         table.append([sum(len(p) for p in pose), F, name, tag])
+        if name.startswith("CMU_"):
+            # CMU's actors, retargeted, step ~3 cm narrower than 100STYLE's on the same skeleton (ankles 12.5 vs 15.5 cm
+            # apart walking, knees 16.5 vs 18.6): on the character the knees brushed and the feet landed on one line, the
+            # legs looking crossed. Each lower leg moves out 1.5 cm (knee 1 cm), hips untouched.
+            L = L.copy()
+            for side, sg in (("Left", 1.0), ("Right", -1.0)):
+                L[:, ix[f"{side}Knee"], 0] += sg * 0.010
+                for j in ("Ankle", "Toe", "ToeEnd"):
+                    L[:, ix[f"{side}{j}"], 0] += sg * 0.015
         pose.append(np.round(L.reshape(F, -1) * 1000).astype(np.int16))
         root.append(np.round(np.concatenate([dl * 1000, dy[:, None] * 1e4], 1)).astype(np.int16))
         cont.append(con.astype(np.int8))

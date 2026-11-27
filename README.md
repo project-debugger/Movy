@@ -170,6 +170,10 @@ current pose + joint velocities ──────────────┘   
 - **Blends**: inertialization: at a jump the old pose's offset from the new one and its velocity decay on a critically
   damped spring (half-life 0.1 s; 0.2 s crouching down or standing up), so nothing pops and nothing cross-fades into
   mush.
+- **Feet**: CMU's actors, retargeted, stepped ~3 cm narrower than 100STYLE's on the same skeleton (ankles 12.5 vs
+  15.5 cm apart walking): on the character the knees brushed and the legs looked crossed, so the database moves each
+  CMU lower leg out 1.5 cm. Planted feet are held softly: they ease toward the recording's foot over ~0.4 s, only
+  taking out what blends and steering add, never pinned and snapped on with a quick re-step.
 - **Jumping**: `Space` searches only the jump recordings' wind-ups (0.47 to 0.17 s before take-off), so how the
   character is moving picks the jump: standing still a standing jump, walking a forward jump, running a running jump.
   The jump then plays as recorded, with no steering in the air, until 0.1 s after landing, when matching carries the
@@ -186,6 +190,10 @@ current pose + joint velocities ──────────────┘   
 
 ### What keeps the motion smooth
 
+- **Carved turns (animals).** The direction an animal is asked to go turns at a limited rate, faster the slower it
+  moves (6 rad/s standing, ~2.2 at a trot, 1.6 at a gallop; big animals a little slower still), so a new direction
+  is a curve. Asked for an instant reversal, the network braked, spun on stiff legs and only stepped again once it
+  faced the new way; a dog's galloping U-turn now keeps at least 1.5 m/s (was 0.5) and takes ~2 s.
 - **C1 interpolation between network steps.** The network runs at 60 Hz (in the animal's own time: a horse's
   steps come ~34 times a second). Rendered frames in between use cubic Hermite curves with backward-difference
   tangents, so joint velocities are continuous across steps with no added latency (straight blending made each step

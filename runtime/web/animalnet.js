@@ -200,7 +200,7 @@ export class NeuralAnimal {
   reset(x, z, yaw) {
     this.prevPos = null; this.rXZ = null;
     const P = this.P, m = this.net.meta;
-    this.pos = [x, z]; this.yaw = yaw; this.rootVel = [0, 0]; this.lieS = 0; this.rearAt = -10;
+    this.pos = [x, z]; this.yaw = yaw; this.rootVel = [0, 0]; this.lieS = 0; this.rearAt = -10; this.moveDir = undefined; this.turnSign = 0;
     // start from a neutral standing pose: the mean pose the network was trained on
     const xm = this.net.xm, poseOff = m.offsets.length * (6 + m.labels.length);
     this.pose = new Float32Array(P * 3); this.vel = new Float32Array(P * 3);
@@ -259,10 +259,21 @@ export class NeuralAnimal {
   desired() {
     const c = this.cmd || { move: [0, 0], gait: 'run' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1]));
     const rearing = this.clock - this.rearAt > -0.6 && this.clock - this.rearAt < 1.5; // animals stand still to rear up
-    if (this.lie > 0.5 || mag < 0.05 || rearing) return { v: [0, 0], yaw: this.yaw, moving: false };
+    if (this.lie > 0.5 || mag < 0.05 || rearing) { this.moveDir = undefined; this.turnSign = 0; return { v: [0, 0], yaw: this.yaw, moving: false }; }
     const gait = this.style.maxGait === 'run' && c.gait === 'sprint' ? 'run' : c.gait; // e.g. elephants never gallop
     const sp = (DOG_SPEED[gait] ?? DOG_SPEED.run) * (this.style.speed || 1) * (this.style.gaitSpeed?.[gait] ?? 1) * (gait === 'walk' || gait === 'crouch' ? 1 : mag > 0.6 ? 1 : 0.6);
-    const yaw = Math.atan2(c.move[0], c.move[1]);
+    // The wanted direction turns at a limited rate, faster the slower the animal goes (6 rad/s standing, 4.5 walking,
+    // ~2.2 at a trot, 1.6 at a gallop: lateral acceleration ~4.5 body-units/s^2), so asking for a new direction carves
+    // a curve, keeping its pace (a dog's galloping U-turn: slowest 1.5 m/s, was 0.5; ~2 s). An instant reversal asked the network for a path no animal runs: it braked, spun on stiff legs and only
+    // started stepping again once it faced the new way.
+    let yaw = Math.atan2(c.move[0], c.move[1]);
+    const v = Math.hypot(this.rootVel[0], this.rootVel[1]), cur = this.moveDir ?? this.yaw;
+    let d = wrapA(yaw - cur);
+    if (Math.abs(d) > 2.9 && this.turnSign) d = this.turnSign * Math.abs(d); // a U-turn keeps the side it started on
+    // (per network step; big animals step on a slower clock: half made up for, so they carve wider, heavier turns)
+    const rate = clamp(4.5 / Math.max(v, 0.1), 1.6, 6) * (this.style.turnRate || 1), mx = rate / 60 / Math.sqrt(this.timeScale);
+    if (Math.abs(d) > mx) { this.turnSign = Math.sign(d); yaw = cur + Math.sign(d) * mx; } else this.turnSign = 0;
+    this.moveDir = wrapA(yaw);
     return { v: [Math.sin(yaw) * sp, Math.cos(yaw) * sp], yaw, moving: true };
   }
   step(dt) {
