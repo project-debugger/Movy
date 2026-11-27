@@ -111,8 +111,10 @@ def main() -> int:
                 if pk in out and k not in out: out.add(k); grow = True
         return sorted(out)
     pitch = lambda L, a, b: np.degrees(np.arctan2(L[:, ix[b], 2] - L[:, ix[a], 2], L[:, ix[b], 1] - L[:, ix[a], 1]))
-    ref_pitch = {seg: float(np.mean(pitch(fw, *seg))) for seg in (("Chest3", "Neck"), ("Neck", "Head"))}
-    print("100STYLE walking upper back / neck lean", {k[0]: round(v, 1) for k, v in ref_pitch.items()}, flush=True)
+    SPINE_SEGS = (("Hips", "Chest"), ("Chest", "Chest2"), ("Chest2", "Chest3"), ("Chest3", "Chest4"), ("Chest4", "Neck"), ("Neck", "Head"))
+    idl = body([c for c in clips if c[0] == "Neutral_ID.bvh"][0][2])
+    ref_stand = {seg: float(np.mean(pitch(idl, *seg))) for seg in SPINE_SEGS}
+    print("100STYLE standing spine (deg forward per segment)", [round(v, 1) for v in ref_stand.values()], flush=True)
     pose, root, cont, table, missing = [], [], [], [], []
     for name, f0, f1 in selection:
         if name not in pool:
@@ -148,16 +150,26 @@ def main() -> int:
                 shift = nv - v
                 for j in ("Shoulder", "Elbow", "Wrist", "WristEnd"):
                     L[:, ix[f"{side}{j}"]] += shift
-            # hunch: CMU's walkers' upper backs round ~6 degrees further forward than 100STYLE's and their necks jut
-            # ~11 further (on the character: a crooked, head-forward walk). Everything above the upper back turns back
-            # about Chest3, then everything above the neck about the neck, by the clip's mean excess over 100STYLE's
-            # (a constant: the recorded movement stays; hips and lower back, the lean of a run, untouched)
-            for a_, b_ in (("Chest3", "Neck"), ("Neck", "Head")):
-                d = np.radians(max(0.0, np.mean(pitch(L, a_, b_)) - ref_pitch[(a_, b_)]))
-                o = L[:, ix[a_]][:, None, :]; idx = [k for k in below(ix[a_]) if k != ix[a_]]
-                v = L[:, idx] - o; y, z = v[..., 1].copy(), v[..., 2].copy()
-                v[..., 1] = y * np.cos(d) + z * np.sin(d); v[..., 2] = z * np.cos(d) - y * np.sin(d)
-                L[:, idx] = o + v
+            # spine: CMU's walkers tip every spine segment ~4 degrees further forward than 100STYLE's (and even those
+            # tip the pelvis ~5 degrees from standing): on the character a straight stand, a curved, forward-tipped
+            # walk. Real people keep their standing spine walking, leaning ~2 degrees; running, ~7 from the ankles with
+            # a straight back. Each segment (hips -> lower spine ... neck -> head) turns back by its mean excess over
+            # the standing shape plus that lean, judged on the clip's walking (or else running) frames, everything above
+            # it turning with it: a constant per clip, the recorded movement kept
+            sp_ = np.linalg.norm(np.diff(r, axis=0, append=r[-1:]), axis=1) * FPS
+            for lo_, hi_, lean_ in ((0.8, 1.9, 2.0), (2.2, 9.0, 7.0)):
+                m_ = (sp_ > lo_) & (sp_ < hi_)
+                if m_.sum() >= 60: break
+            else:
+                m_ = None
+            if m_ is not None:
+                for a_, b_ in SPINE_SEGS:
+                    d = np.radians(np.mean(pitch(L, a_, b_)[m_]) - (ref_stand[(a_, b_)] + lean_))
+                    idx = below(ix[b_]) if a_ != "Hips" else below(ix["Chest"])
+                    o = L[:, ix[a_]][:, None, :]
+                    v = L[:, idx] - o; y, z = v[..., 1].copy(), v[..., 2].copy()
+                    v[..., 1] = y * np.cos(d) + z * np.sin(d); v[..., 2] = z * np.cos(d) - y * np.sin(d)
+                    L[:, idx] = o + v
             # hip sway: CMU's pelvises tilt side to side ~3x as much as 100STYLE's neutral walker (roll s.d. 5-7 vs 1.6
             # degrees): a swaggering, hip-swinging strut. The tilt about the clip's mean is halved (the hip joints turn
             # about their midpoint in the body's frontal plane; the legs follow them)

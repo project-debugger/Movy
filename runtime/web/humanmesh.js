@@ -153,6 +153,15 @@ export class HumanRig {
     const d = (a, b) => (G) => G(b).sub(G(a));
     const across = (G) => G('LeftHip').sub(G('RightHip')), acrossS = (G) => G('LeftShoulder').sub(G('RightShoulder'));
     const mix = (k) => (G) => across(G).normalize().multiplyScalar(1 - k).add(acrossS(G).normalize().multiplyScalar(k));
+    const T = this.T, up = new T.Vector3(0, 1, 0), mem = (this.sideMem = {});
+    const footSide = (key, dirFn) => (G) => {
+      const p = dirFn(G), a = across(G).normalize(), lat = new T.Vector3().crossVectors(up, p.clone().normalize()), l = lat.length();
+      const prev = mem[key] || a;
+      if (a.dot(prev) < 0) a.negate();
+      if (l > 1e-6) { lat.multiplyScalar(1 / l); if (lat.dot(prev) < 0) lat.negate(); }
+      const k = l > 1e-6 ? Math.min(1, Math.max(0, (l - 0.35) / 0.3)) : 0, sd = a.multiplyScalar(1 - k).addScaledVector(lat, k).normalize();
+      mem[key] = sd.clone(); return [p, sd];
+    };
     return {
       pelvis: (G) => [d('Hips', 'Chest')(G), across(G)],
       spine_01: (G) => [d('Chest', 'Chest2')(G), mix(0.33)(G)],
@@ -162,12 +171,14 @@ export class HumanRig {
       head: (G) => [d('Head', 'HeadEnd')(G), acrossS(G)],
       clavicle_l: (G) => [d('LeftCollar', 'LeftShoulder')(G), d('Chest3', 'Neck')(G)],
       clavicle_r: (G) => [d('RightCollar', 'RightShoulder')(G), d('Chest3', 'Neck')(G)],
-      // feet: their side axis is the hips' (up x toe direction flips when a foot points down, at push-off and in a
-      // running swing: 7-16 degrees of frame-to-frame foot shake)
-      foot_l: (G) => [d('LeftAnkle', 'LeftToe')(G), across(G)],
-      foot_r: (G) => [d('RightAnkle', 'RightToe')(G), across(G)],
-      ball_l: (G) => [d('LeftToe', 'LeftToeEnd')(G), across(G)],
-      ball_r: (G) => [d('RightToe', 'RightToeEnd')(G), across(G)],
+      // feet and toes: their side axis is the foot's own (level, square to where it points), kept continuous from frame
+      // to frame, easing to the hips' side axis only as the foot points steeply down (push-off, a running swing: up x
+      // toe alone flips there). The hips' axis alone flipped the foot and toes in sharp turns, when a planted foot
+      // points nearly along it (toes snapping up to ~100 degrees in a frame)
+      foot_l: footSide('foot_l', d('LeftAnkle', 'LeftToe')),
+      foot_r: footSide('foot_r', d('RightAnkle', 'RightToe')),
+      ball_l: footSide('ball_l', d('LeftToe', 'LeftToeEnd')),
+      ball_r: footSide('ball_r', d('RightToe', 'RightToeEnd')),
     };
   }
   // rotation whose y axis is p and x axis is s made perpendicular to p
@@ -201,7 +212,24 @@ export class HumanRig {
     const T = this.T, ix = this.ix, b = this.b, qW = this.qW, t = this.tmp;
     this.defs = this.defs || this.relDefs();
     const G = (n) => new T.Vector3(W[ix[n] * 3], W[ix[n] * 3 + 1], W[ix[n] * 3 + 2]);
-    for (const n of ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'clavicle_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r']) this.rel(n, G, qW[n]);
+    for (const n of ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'clavicle_r', 'foot_l', 'foot_r']) this.rel(n, G, qW[n]);
+    // toes: as real ones, flat on the ground while the ball of the foot is down (the heel rolling up over them at
+    // push-off), in line with the foot in the air. The recordings' toe joints (small, hard-to-track markers) are noise:
+    // followed, the toes flicked 10-40 degrees in a frame
+    { const c = look?.contacts || [1, 1, 1, 1];
+      for (const [sd, S, k] of [['l', 'Left', 1], ['r', 'Right', 3]]) {
+        // level toe direction: square to the foot's (stable) side axis, pointing the way the foot does. (The foot's own
+        // direction, levelled, is tiny and noisy when it points nearly straight down at push-off: the toes spun round)
+        const f = G(`${S}Toe`).sub(G(`${S}Ankle`)).normalize(), fsd = this.sideMem[`foot_${sd}`] || G('LeftHip').sub(G('RightHip'));
+        const side = t[1].set(fsd.x, 0, fsd.z).normalize(), flat = t[0].set(side.z, 0, -side.x);
+        // (its sign held from frame to frame: kicked up behind at push-off, the foot itself points backwards)
+        const tf = (this.toeFwd ||= {}), ref = tf[sd] || t[2].set(f.x, 0, f.z);
+        if (flat.dot(ref) < 0) flat.negate(); tf[sd] = flat.clone();
+        // (contact eased over ~0.08 s: the recordings' contacts switch in a frame, and so did the toes)
+        const tw = (this.toeW ||= { l: 1, r: 1 }); tw[sd] += (Math.min(1, Math.max(0, c[k])) - tw[sd]) * (1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.08));
+        const w = tw[sd], p = flat.multiplyScalar(w).addScaledVector(f, 1 - w).normalize();
+        this.frameQ([p, side], qW[`ball_${sd}`]).multiply(this.standQ[`ball_${sd}`]);
+      } }
     // walking posture: the network's walk averages 100STYLE's upright, slow-walking actor with CMU's walkers and comes
     // out stiff (trunk 2 degrees off vertical, against 7-10 in CMU's recordings): moving, the trunk leans into the
     // walk, a little more low in the back than at the shoulders (fading as a run's own lean takes over)
@@ -252,7 +280,10 @@ export class HumanRig {
       // (only a foot pointing forward counts: kicked up behind at push-off it points back)
       const toe = G(`${S}Toe`).sub(G(`${S}Ankle`)); toe.y = 0; toe.normalize();
       const kneeFb = toe.multiplyScalar(Math.max(0, toe.dot(chestFwd))).add(chestFwd).normalize();
-      const kneeDir = this.bend(G(`${S}Hip`), G(`${S}Knee`), G(`${S}Ankle`), kneeFb, t[6], 0.03, 0.07);
+      const kneeRaw = this.bend(G(`${S}Hip`), G(`${S}Knee`), G(`${S}Ankle`), kneeFb, t[6], 0.03, 0.07);
+      // the knee's pointing direction eases over ~0.04 s: bending past the straight-leg threshold in a sharp turn (the
+      // recorded knee then pointing sideways) swung the thigh up to 30 degrees in one frame
+      const ks = (this.kneeS ||= {}), kd = ks[sd] ? ks[sd].lerp(kneeRaw, 1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.04)).normalize() : (ks[sd] = kneeRaw.clone()), kneeDir = t[6].copy(kd);
       const d = ankleGoal.clone().sub(hip); let dist = d.length(); d.multiplyScalar(1 / (dist || 1));
       dist = Math.min(Math.max(dist, Math.abs(l1 - l2) + 1e-4), l1 + l2 - 1e-4);
       const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));

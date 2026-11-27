@@ -178,6 +178,14 @@ current pose + joint velocities ──────────────┘   
   knee toward the recorded knee plus a little of the body's forward: on a nearly straight leg the recorded knee lies
   almost on the hip-ankle line and its sideways direction is noise, which flicked the knee sideways or backwards for a
   frame or two in turns (knees snapping at up to ~1000 m/s^2; now ~210-300, as walking and running straight).
+- **Spine**: CMU's walkers tip every spine segment ~4 degrees further forward than 100STYLE's (and even those tip the
+  pelvis ~5 degrees from standing): a straight stand, a curved, forward-tipped walk. Real people keep their standing
+  spine walking, leaning ~2 degrees; running ~7 from the ankles with a straight back. The database turns each segment
+  (hips to lower spine ... neck to head) of every clip to that, judged on its walking (or else running) frames.
+- **Feet, toes and knees on the character**: feet take their side axis from the foot itself (level, square to where it
+  points; the hips' axis flipped feet and toes in sharp turns); toes lie flat on the ground while the ball of the foot
+  is down and line up with the foot in the air (the recordings' toe joints are noise); the knee's pointing direction
+  eases over ~0.04 s. Worst single-frame snaps in zig-zag turns: toes 106 -> 15 degrees, thighs 30 -> 5.
 - **Posture**: CMU's pelvises tilt side to side ~3x as much as 100STYLE's (a hip-swinging strut), so the database
   halves that tilt; CMU's collarbones rode ~25 degrees higher (a constant shrug), so its shoulders are lowered to
   100STYLE's relaxed level, the arm swing untouched. Their upper backs rounded ~6 degrees further forward and their necks jutted
