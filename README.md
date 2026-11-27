@@ -46,7 +46,7 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 | `runtime/web/motionmatch.js` | `MotionDB`: motion matching over that database (search features, mirrored copies, a 0.5 ms brute-force search, inertialized blends) |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run / sprint, runs that start off a planted foot, facing separate from travel for strafing, smooth stops, root motion kept honest by the planted feet, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and, without a character file, a clothed body built from shapes |
-| `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, hands rest in a relaxed curl and close as it runs; biceps swell with elbow bend and forearms with grip (skin and sleeves alike) |
+| `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, hands rest in a relaxed curl and close as it runs; biceps swell with elbow bend and forearms with grip (skin and sleeves alike), quadriceps tense while a leg carries the body on a bent knee and calves on push-off and landing (through the jeans) |
 | `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, muscles that tense in their bellies (not whole limbs) with load, joint bend and effort, breathing, a belly that sways under its own weight |
 | `runtime/web/rabbitgait.js` | The rabbit's own gait (hop-walk and half-bound) for legs and back, steered by the network |
 | `runtime/web/animals.js` | Per-species proportions, speeds and styles (also draws a simple primitive body when no model is loaded) |
@@ -157,12 +157,13 @@ current pose + joint velocities ──────────────┘   
   veers, turns and sudden stops), 69 (walking and turning round, turning on the spot, walking backwards), 35, 104 and
   127 (straight walks and runs, fast runs, starts and stops), three steady runs looped into 8 s runs, and 100STYLE's
   standing and side-stepping; jumps (CMU 16: standing, high and forward jumps; 127: running jumps over an obstacle) and
-  100STYLE's Crouched style (crouched standing, walking forwards, backwards, sideways and turning): 31,082 frames at
+  100STYLE's BentKnees style (standing and walking forwards, backwards, sideways and turning on bent knees, the torso
+  upright: a game's crouch): 31,310 frames at
   60 fps, every one also used mirrored, so a turn recorded one way serves both. Positions in the body's frame in
   millimetres (int16), root motion per frame, heel and ball contacts, and each recording's kind (moving, jump, crouch).
 - **Search** (`runtime/web/motionmatch.js`): 27 features per frame (feet positions and velocities, hip velocity, the
   root's position and facing a third, two thirds and one second ahead), each group normalised and weighted; a brute
-  force pass over all 62,164 frames takes 0.5 ms; it only looks at frames of the kind wanted (crouched ones while
+  force pass over all 62,620 frames takes 0.5 ms; it only looks at frames of the kind wanted (crouched ones while
   crouch is held). It runs ten times a second, at once when the input changes sharply,
   and when a recording runs out; it jumps only when the new match is clearly better than playing on, and never to the
   frames just behind or ahead of the one playing (jumping back a few frames again and again made a recording loop on the
@@ -173,7 +174,13 @@ current pose + joint velocities ──────────────┘   
 - **Feet**: CMU's actors, retargeted, stepped ~3 cm narrower than 100STYLE's on the same skeleton (ankles 12.5 vs
   15.5 cm apart walking): on the character the knees brushed and the legs looked crossed, so the database moves each
   CMU lower leg out 1.5 cm. Planted feet are held softly: they ease toward the recording's foot over ~0.4 s, only
-  taking out what blends and steering add, never pinned and snapped on with a quick re-step.
+  taking out what blends and steering add, never pinned and snapped on with a quick re-step. The leg solver bends the
+  knee toward the recorded knee plus a little of the body's forward: on a nearly straight leg the recorded knee lies
+  almost on the hip-ankle line and its sideways direction is noise, which flicked the knee sideways or backwards for a
+  frame or two in turns (knees snapping at up to ~1000 m/s^2; now ~210-300, as walking and running straight).
+- **Posture**: CMU's pelvises tilt side to side ~3x as much as 100STYLE's (a hip-swinging strut), so the database
+  halves that tilt; CMU's collarbones rode ~25 degrees higher (a constant shrug), so its shoulders are lowered to
+  100STYLE's relaxed level, the arm swing untouched.
 - **Jumping**: `Space` searches only the jump recordings' wind-ups (0.47 to 0.17 s before take-off), so how the
   character is moving picks the jump: standing still a standing jump, walking a forward jump, running a running jump.
   The jump then plays as recorded, with no steering in the air, until 0.1 s after landing, when matching carries the

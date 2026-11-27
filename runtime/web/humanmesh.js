@@ -92,17 +92,21 @@ export class HumanRig {
   // muscles tighten as the hand grips. Per vertex (skin and the t-shirt's sleeves alike, so a swelling arm moves its
   // sleeve instead of poking through it): how much of each muscle lies under it, from the bind pose (where along the
   // bone, and which side of it); a shader pushes the vertex out along its normal by that much of each muscle's
-  // contraction (uFlex: left biceps, left forearm, right biceps, right forearm), before skinning.
+  // contraction (uFlex: left biceps, left forearm, right biceps, right forearm), before skinning. Legs the same way
+  // (uFlex2: left quadriceps, left calf, right quadriceps, right calf): the quadriceps on the front of the thigh tense
+  // while that leg carries the body on a bent knee, the calf on the back of the shin as the heel lifts off a planted
+  // foot (push-off) and on landing; the jeans move with them.
   buildMuscles() {
     const T = this.T, bell = (t, c, w) => Math.max(0, 1 - ((t - c) / w) ** 2);
     const fwd = new T.Vector3(0, 0, 1), P = new T.Vector3(), N = new T.Vector3(), seg = new T.Vector3(), rel = new T.Vector3();
     const boneIx = (m, n) => m.skeleton.bones.findIndex((b) => b.name === n);
-    this.flex = new T.Vector4(0, 0, 0, 0); this.muscleMats = []; // (a Vector4 starts at w = 1: a metre-thick right forearm)
+    this.flex = new T.Vector4(0, 0, 0, 0); this.flex2 = new T.Vector4(0, 0, 0, 0); this.muscleMats = []; // (a Vector4 starts at w = 1: a metre-thick right forearm)
     for (const m of this.meshes) {
       if (!m.isSkinnedMesh || !(m.name === 'body' || /casualsuit/.test(m.name))) continue;
       const g = m.geometry, pos = g.attributes.position, nor = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = pos.count;
-      const attr = new Float32Array(n * 4); let any = 0;
+      const attr = new Float32Array(n * 4), attr2 = new Float32Array(n * 4); let any = 0;
       const arms = ['l', 'r'].map((sd) => ({ ua: boneIx(m, `upperarm_${sd}`), fa: boneIx(m, `lowerarm_${sd}`), sd }));
+      const legs = ['l', 'r'].map((sd) => ({ th: boneIx(m, `thigh_${sd}`), ca: boneIx(m, `calf_${sd}`), sd }));
       for (let v = 0; v < n; v++) {
         P.fromBufferAttribute(pos, v); N.fromBufferAttribute(nor, v);
         arms.forEach(({ ua, fa, sd }, k) => {
@@ -118,16 +122,30 @@ export class HumanRig {
           }
           any += attr[v * 4 + k * 2] + attr[v * 4 + k * 2 + 1];
         });
+        legs.forEach(({ th, ca, sd }, k) => {
+          let wt = 0, wc = 0; for (let c = 0; c < 4; c++) { const b = si.getComponent(v, c), w = sw.getComponent(v, c); if (b === th) wt += w; if (b === ca) wc += w; }
+          if (wt > 0.3) { // quadriceps: the front of the thigh, its belly ~55% of the way to the knee (vastus bulge above it)
+            const h = this.head[`thigh_${sd}`], tl = this.head[`calf_${sd}`]; seg.subVectors(tl, h); const L = seg.length(); seg.multiplyScalar(1 / L);
+            const t = rel.subVectors(P, h).dot(seg) / L, front = Math.max(0, N.dot(fwd) - 0.05) / 0.95;
+            attr2[v * 4 + k * 2] = wt * bell(t, 0.6, 0.35) * Math.pow(front, 1.2);
+          }
+          if (wc > 0.3) { // calf (gastrocnemius): the back of the shin, its belly ~30% of the way down
+            const h = this.head[`calf_${sd}`], tl = this.head[`foot_${sd}`]; seg.subVectors(tl, h); const L = seg.length(); seg.multiplyScalar(1 / L);
+            const t = rel.subVectors(P, h).dot(seg) / L, back = Math.max(0, -N.dot(fwd) - 0.05) / 0.95;
+            attr2[v * 4 + k * 2 + 1] = wc * bell(t, 0.3, 0.25) * Math.pow(back, 1.2);
+          }
+          any += attr2[v * 4 + k * 2] + attr2[v * 4 + k * 2 + 1];
+        });
       }
       if (!any) continue;
-      g.setAttribute('aMuscle', new T.BufferAttribute(attr, 4));
-      const mat = m.material, flex = this.flex;
+      g.setAttribute('aMuscle', new T.BufferAttribute(attr, 4)); g.setAttribute('aMuscle2', new T.BufferAttribute(attr2, 4));
+      const mat = m.material, flex = this.flex, flex2 = this.flex2;
       mat.onBeforeCompile = (sh) => {
-        sh.uniforms.uFlex = { value: flex };
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aMuscle;\nuniform vec4 uFlex;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += objectNormal * dot(aMuscle, uFlex);');
+        sh.uniforms.uFlex = { value: flex }; sh.uniforms.uFlex2 = { value: flex2 };
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aMuscle;\nattribute vec4 aMuscle2;\nuniform vec4 uFlex;\nuniform vec4 uFlex2;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += objectNormal * (dot(aMuscle, uFlex) + dot(aMuscle2, uFlex2));');
       };
-      mat.customProgramCacheKey = () => 'human-muscle-1'; mat.needsUpdate = true; this.muscleMats.push(mat);
+      mat.customProgramCacheKey = () => 'human-muscle-2'; mat.needsUpdate = true; this.muscleMats.push(mat);
     }
   }
   // segments of the network whose turning (relative to standing) turns a bone: [primary direction, secondary direction]
@@ -297,6 +315,15 @@ export class HumanRig {
         const bendAng = ua.angleTo(fa), bic = smooth(0.25, 2.0, bendAng) * (0.75 + 0.25 * grip) * 0.012, fore = (0.25 + 0.75 * grip) * 0.004;
         const cur = i ? [f.z, f.w] : [f.x, f.y], nb = cur[0] + (bic - cur[0]) * k, nf = cur[1] + (fore - cur[1]) * k;
         if (i) { f.z = nb; f.w = nf; } else { f.x = nb; f.y = nf; }
+      });
+      // legs: quadriceps by load (that foot down) x knee bend, calf by push-off (ball down, heel up) or landing load
+      const c = look?.contacts || [1, 1, 1, 1], f2 = this.flex2, kl = 1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.08);
+      ['l', 'r'].forEach((sd, i) => {
+        const th = t[0].copy(this.restDir[`thigh_${sd}`]).applyQuaternion(qW[`thigh_${sd}`]), ca = t[1].copy(this.restDir[`calf_${sd}`]).applyQuaternion(qW[`calf_${sd}`]);
+        const knee = th.angleTo(ca), heel = c[i * 2], ball = c[i * 2 + 1], load = Math.max(heel, ball);
+        const quad = load * (0.3 + 0.7 * smooth(0.05, 0.7, knee)) * 0.007, calf = (ball * (1 - heel) + 0.35 * load) * 0.005;
+        const cur = i ? [f2.z, f2.w] : [f2.x, f2.y], nq = cur[0] + (quad - cur[0]) * kl, nc = cur[1] + (calf - cur[1]) * kl;
+        if (i) { f2.z = nq; f2.w = nc; } else { f2.x = nq; f2.y = nc; }
       });
     }
     // world -> local, parents first; fingers keep their relaxed curl

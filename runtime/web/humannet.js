@@ -57,7 +57,7 @@ export class NeuralHuman {
     }
     if (opts.model) this.rig = new HumanRig(THREE, opts.model, this.root, this.ix, m.start_pose);
     // real recorded motion needs none of the posture help the network's stiff walk gets (lean, wider arm swing, bent elbows)
-    if (this.moves && this.rig) this.rig.posture = { lean: 0, swing: 1, elbow: 0 };
+    if (this.moves && this.rig) { this.rig.posture = { lean: 0, swing: 1, elbow: 0 }; this.rig.shrug = 0.8; } // (the database's shoulders are calibrated)
     else this.buildBody();
     this.reset(0, 0, 0);
   }
@@ -458,6 +458,9 @@ export class NeuralHuman {
   // heel, or hangs from the planted ball when the heel has lifted (push-off), and the leg is re-solved with two-bone
   // IK, the knee bending in its own plane. On lift-off the remaining offset fades out quickly while the foot is moving.
   plantFeet(w, dt) {
+    // (motion matching: the recordings' heel contacts are on / off; the ankle's switch from the heel to rolling on the
+    // ball eases over ~0.06 s instead of jumping in one frame)
+    if (this.moves) { this.heelS ||= [1, 1]; const kh = 1 - Math.exp(-dt / 0.06); for (let k = 0; k < 2; k++) this.heelS[k] += (this.contacts[k * 2] - this.heelS[k]) * kh; }
     const S = this.scale, maxLag = (globalThis.MOVY_HUMAN_MAXLAG ?? this.maxLag ?? 0.1) * S, ix = this.ix;
     for (let side = 0; side < 2; side++) {
       const sd = side ? 'Right' : 'Left', h = ix[`${sd}Hip`], k = ix[`${sd}Knee`], a = ix[`${sd}Ankle`], t = ix[`${sd}Toe`], e = ix[`${sd}ToeEnd`];
@@ -487,7 +490,7 @@ export class NeuralHuman {
           L.a[0] += (Ax - L.a[0]) * k; L.a[1] += (Az - L.a[1]) * k; L.t[0] += (Tx - L.t[0]) * k; L.t[1] += (Tz - L.t[1]) * k;
         } else if (d > maxLag * (heel < 0.5 ? 2 : 1)) L.re = { u: 0, dur: 0.2, a: L.a.slice() };
         // heel down: the ankle stays; heel up (push-off): the ankle rolls about the planted ball with the network's foot
-        const hw = clamp((heel - 0.3) / 0.4, 0, 1), px = L.t[0] + (Ax - Tx), pz = L.t[1] + (Az - Tz);
+        const hw = clamp(((this.moves ? this.heelS[side] : heel) - 0.3) / 0.4, 0, 1), px = L.t[0] + (Ax - Tx), pz = L.t[1] + (Az - Tz);
         gx = lerp(px, L.a[0], hw); gz = lerp(pz, L.a[1], hw); L.a[0] = gx; L.a[1] = gz;
         if (L.re) L.re.a = [gx, gz];
       } else {
@@ -506,7 +509,11 @@ export class NeuralHuman {
       const Ex = Hx + nx * dd, Ey = Hy + ny * dd, Ez = Hz + nz * dd, sx = Ex - Ax, sy = Ey - Ay, sz = Ez - Az;
       for (const j of [a, t, e]) { w[j * 3] += sx; w[j * 3 + 1] += sy; w[j * 3 + 2] += sz; }
       const cl = clamp(dd, Math.abs(l1 - l2) + 1e-4, l1 + l2 - 1e-4), aa = (l1 * l1 - l2 * l2 + cl * cl) / (2 * cl), hh = Math.sqrt(Math.max(0, l1 * l1 - aa * aa));
-      const px = Kx - Hx, py = Ky - Hy, pz = Kz - Hz, pd = px * nx + py * ny + pz * nz, qx = px - nx * pd, qy = py - ny * pd, qz = pz - nz * pd, qn = Math.hypot(qx, qy, qz) || 1;
+      // the knee bends toward where the recorded / predicted knee is, plus a little of the body's forward: on a nearly
+      // straight leg the knee lies almost on the hip-ankle line and its sideways direction is noise; alone it flicked
+      // the knee sideways or backwards for a frame or two (leg snaps up to ~1000 m/s^2 in turns)
+      const fb = 0.15 * l1;
+      const px = Kx - Hx + Math.sin(this.yaw) * fb, py = Ky - Hy, pz = Kz - Hz + Math.cos(this.yaw) * fb, pd = px * nx + py * ny + pz * nz, qx = px - nx * pd, qy = py - ny * pd, qz = pz - nz * pd, qn = Math.hypot(qx, qy, qz) || 1;
       w[k * 3] = Hx + nx * aa + qx / qn * hh; w[k * 3 + 1] = Hy + ny * aa + qy / qn * hh; w[k * 3 + 2] = Hz + nz * aa + qz / qn * hh;
     }
     // feet never below the floor
@@ -586,6 +593,7 @@ export class NeuralHuman {
       this.grip = (this.grip ?? 0) + (clamp(((this.speedAvg ?? 0) / this.scale - 1.8) / 1.2, 0, 1) - (this.grip ?? 0)) * 0.05;
       const g = this.glance, look = this.look || (this.look = {}); look.yaw = g.yaw; look.pitch = g.pitch; look.face = this.faceS;
       look.move = clamp(((this.speedAvg ?? 0) / this.scale - 0.2) / 0.9, 0, 1); look.dt = dt ?? 1 / 60; // 0 standing - 1 at a walk's pace
+      look.contacts = this.cS; // heel / ball contacts (smoothed), for the leg muscles
       this.rig.pose(W, look, this.grip); return;
     }
     const T = this.tmp, S = this.scale, V = (j, out) => out.set(W[j * 3], W[j * 3 + 1], W[j * 3 + 2]);

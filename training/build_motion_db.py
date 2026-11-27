@@ -13,9 +13,10 @@ data (training/cmudata.py):
   - CMU subject 69: walking and turning round, turning on the spot, walking backwards
   - CMU subjects 35, 127, 104: straight walks and runs, fast runs, starting and stopping
   - 100STYLE Neutral standing (ID) and walking sideways (SW): idling, side steps
-  - jumps (CMU 16: standing, high and forward jumps; 127: running jumps), tagged 'jump', and 100STYLE Crouched
-    (crouched standing, walking forwards, backwards, sideways and turning), tagged 'crouch': the runtime plays them on
-    the player's jump / while crouch is held
+  - jumps (CMU 16: standing, high and forward jumps; 127: running jumps), tagged 'jump', and 100STYLE BentKnees
+    (standing and walking forwards, backwards, sideways and turning on bent knees, the torso upright: a game's crouch;
+    its Crouched style hunched over with the hands at the knees), tagged 'crouch': the runtime plays them on the
+    player's jump / while crouch is held
 Per frame: joint positions in the body's frame (root: the smoothed pelvis on the floor, facing: the smoothed hips and
 shoulders, as in train_human.py) in millimetres (int16), the root's motion to the next frame (mm, 1e-4 rad), and
 heel / ball contacts. The runtime mirrors everything left-right itself, so turns both ways come from one recording.
@@ -53,8 +54,8 @@ SELECTION = (
     + [(f"CMU_127_{i:02d}_run.bvh", 0, None) for i in r2(3, 20)]
     + [(f"CMU_104_{i:02d}_run.bvh", 0, None) for i in (6, 8, 9, 10, 53, 54, 56, 57)]
     + [("Neutral_ID.bvh", 0, 1500), ("Neutral_SW.bvh", 0, 900)]
-    + [("Crouched_ID.bvh", 0, None), ("Crouched_FW.bvh", 0, 1800), ("Crouched_TR1.bvh", 0, 2400), ("Crouched_BW.bvh", 0, 1200),
-       ("Crouched_SW.bvh", 0, 1200)]
+    + [("BentKnees_ID.bvh", 0, None), ("BentKnees_FW.bvh", 0, 1800), ("BentKnees_TR1.bvh", 0, 2400), ("BentKnees_BW.bvh", 0, 1200),
+       ("BentKnees_SW.bvh", 0, 1200)]
 )
 
 
@@ -86,10 +87,19 @@ def main() -> int:
     names = clips[0][1].names; ix = {n: i for i, n in enumerate(names)}; P = len(names)
     cmu, rt = load_cmu(a.cmu, a.cmu_select, clips[0][1], np.concatenate([c[2] for c in clips]), loops=8.0)
     acts, _ = load_cmu(a.cmu, a.actions, clips[0][1], None, rt=rt)
-    crouch = load_styles(a.data, ["Crouched"], ["FW", "BW", "SW", "ID", "TR1"])
+    crouch = load_styles(a.data, ["BentKnees"], ["FW", "BW", "SW", "ID", "TR1"])
     pool = {c[0]: c[2] for c in clips + crouch + cmu + acts}
     selection = list(SELECTION) + [(c[0], 0, None) for c in acts]
     sgn = th.facing_sign(clips + cmu, ix)  # (from the locomotion: jumps and crouches would only blur it)
+    # relaxed shoulders: 100STYLE's walking collarbone elevation (body frame), the reference CMU's are brought down to
+    elev = lambda L, sd: np.degrees(np.arctan2(L[:, ix[f"{sd}Shoulder"], 1] - L[:, ix[f"{sd}Collar"], 1],
+                                               np.abs(L[:, ix[f"{sd}Shoulder"], 0] - L[:, ix[f"{sd}Collar"], 0])))
+    def body(pos):
+        r, yaw, _ = th.clip_features(pos, ix, sgn)
+        return to_root(yaw[:, None], pos - np.stack([r[:, 0], np.zeros(len(r)), r[:, 1]], 1)[:, None, :])
+    fw = body([c for c in clips if c[0] == "Neutral_FW.bvh"][0][2])
+    ref_elev = {sd: float(np.mean(elev(fw, sd))) for sd in ("Left", "Right")}
+    print("100STYLE walking collarbone elevation", {k: round(v, 1) for k, v in ref_elev.items()}, flush=True)
     pose, root, cont, table, missing = [], [], [], [], []
     for name, f0, f1 in selection:
         if name not in pool:
@@ -104,7 +114,7 @@ def main() -> int:
         d = np.diff(r, axis=0, append=r[-1:] + (r[-1:] - r[-2:-1]))
         dl = rot_inv(yaw[:, None], d[:, None, :])[:, 0]                         # root motion to the next frame, body frame
         dy = np.arctan2(np.sin(np.diff(yaw, append=2 * yaw[-1] - yaw[-2])), np.cos(np.diff(yaw, append=2 * yaw[-1] - yaw[-2])))
-        tag = "jump" if name.endswith("_jump.bvh") else "crouch" if name.startswith("Crouched_") else "loco"
+        tag = "jump" if name.endswith("_jump.bvh") else "crouch" if name.startswith("BentKnees_") else "loco"
         table.append([sum(len(p) for p in pose), F, name, tag])
         if name.startswith("CMU_"):
             # CMU's actors, retargeted, step ~3 cm narrower than 100STYLE's on the same skeleton (ankles 12.5 vs 15.5 cm
@@ -115,6 +125,25 @@ def main() -> int:
                 L[:, ix[f"{side}Knee"], 0] += sg * 0.010
                 for j in ("Ankle", "Toe", "ToeEnd"):
                     L[:, ix[f"{side}{j}"], 0] += sg * 0.015
+                # CMU's collarbones ride ~25 degrees higher than 100STYLE's (where its shoulder markers sat): a
+                # constant shrug, "like he's cold". The shoulder turns down about the collar to 100STYLE's mean
+                # elevation, and the arm below it moves with it (its swing untouched)
+                c, sh = ix[f"{side}Collar"], ix[f"{side}Shoulder"]
+                d = np.radians(np.mean(elev(L, side)) - ref_elev[side])
+                v = L[:, sh] - L[:, c]; out = np.abs(v[:, 0])
+                nv = v.copy(); nv[:, 0] = np.sign(v[:, 0]) * (out * np.cos(d) + v[:, 1] * np.sin(d)); nv[:, 1] = -out * np.sin(d) + v[:, 1] * np.cos(d)
+                shift = nv - v
+                for j in ("Shoulder", "Elbow", "Wrist", "WristEnd"):
+                    L[:, ix[f"{side}{j}"]] += shift
+            # hip sway: CMU's pelvises tilt side to side ~3x as much as 100STYLE's neutral walker (roll s.d. 5-7 vs 1.6
+            # degrees): a swaggering, hip-swinging strut. The tilt about the clip's mean is halved (the hip joints turn
+            # about their midpoint in the body's frontal plane; the legs follow them)
+            lh, rh = ix["LeftHip"], ix["RightHip"]
+            mid = (L[:, lh] + L[:, rh]) / 2; v = L[:, lh] - mid
+            th_ = np.arctan2(v[:, 1], v[:, 0]); d = -0.5 * (th_ - np.mean(th_))
+            c_, s_ = np.cos(d), np.sin(d)
+            for j, sg in ((lh, 1), (rh, -1)):
+                w = sg * v; L[:, j, 0] = mid[:, 0] + c_ * w[:, 0] - s_ * w[:, 1]; L[:, j, 1] = mid[:, 1] + s_ * w[:, 0] + c_ * w[:, 1]
         pose.append(np.round(L.reshape(F, -1) * 1000).astype(np.int16))
         root.append(np.round(np.concatenate([dl * 1000, dy[:, None] * 1e4], 1)).astype(np.int16))
         cont.append(con.astype(np.int8))

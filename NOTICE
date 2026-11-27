@@ -27,7 +27,7 @@ Training data (the model weights are derived from it)
 
   Human motion database (models/Movy-Moves.gguf, built by training/build_motion_db.py): joint positions retargeted
   from the two sources above, redistributed in that form: CMU subjects 16, 35, 69, 104, 127 (walks, runs, starts and
-  stops; jumps: 16_01-07, 09, 10 and 127_21, 22, 25-28) and 100STYLE Neutral (standing, side steps) and Crouched
+  stops; jumps: 16_01-07, 09, 10 and 127_21, 22, 25-28) and 100STYLE Neutral (standing, side steps) and BentKnees
   (crouched standing and walking), CC BY 4.0. See MODEL_LICENSE.
 
 The network design follows the MANN paper (gating network blending expert MLPs). The implementation

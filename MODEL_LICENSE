@@ -42,7 +42,7 @@ dataset authors above (and this project) when you use or share them.
 ---------------------------------------------------------------------------------------------------
 models/Movy-Moves.gguf (the human's motion-matching database): Creative Commons Attribution 4.0 (CC BY 4.0)
 
-Not weights but recorded motion itself: joint positions retargeted from 100STYLE (styles Neutral and Crouched; CC BY
+Not weights but recorded motion itself: joint positions retargeted from 100STYLE (styles Neutral and BentKnees; CC BY
 4.0, credited above) and from CMU subjects 16, 35, 69, 104 and 127 (walks, runs, starts and stops, jumps). Use it
 commercially with attribution to the dataset authors above (and this project); CMU asks that its data not be resold
 as a motion database in itself, so ship it inside a game or app, not as a data product.
