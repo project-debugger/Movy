@@ -200,9 +200,11 @@ current pose + joint velocities ──────────────┘   
 ### What keeps the motion smooth
 
 - **Carved turns (animals).** The direction an animal is asked to go turns at a limited rate, faster the slower it
-  moves (6 rad/s standing, ~2.2 at a trot, 1.6 at a gallop; big animals a little slower still), so a new direction
+  moves (3.5 rad/s standing or walking, ~2.2 at a trot, 1.6 at a gallop; big animals a little slower still), so a new direction
   is a curve. Asked for an instant reversal, the network braked, spun on stiff legs and only stepped again once it
-  faced the new way; a dog's galloping U-turn now keeps at least 1.5 m/s (was 0.5) and takes ~2 s.
+  faced the new way. And the animal slows for a tight turn as real ones do (speed x turn rate at most 2.2 body
+  lengths/s^2): the dog data has no gallops round tight circles, and with the stick held round (as on a phone) the
+  network's legs stalled while the body slid on for 59% of a galloping circle; now never.
 - **C1 interpolation between network steps.** The network runs at 60 Hz (in the animal's own time: a horse's
   steps come ~34 times a second). Rendered frames in between use cubic Hermite curves with backward-difference
   tangents, so joint velocities are continuous across steps with no added latency (straight blending made each step
