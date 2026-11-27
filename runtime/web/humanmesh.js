@@ -148,6 +148,11 @@ export class HumanRig {
       mat.customProgramCacheKey = () => 'human-muscle-2'; mat.needsUpdate = true; this.muscleMats.push(mat);
     }
   }
+  // forget the frame-to-frame state (foot and toe side axes, knee directions, finger springs): after a teleport
+  resetState() {
+    for (const k of Object.keys(this.sideMem || {})) delete this.sideMem[k];
+    this.toeFwd = {}; this.toeSide = {}; this.kneeS = {}; this.toeW = { l: 1, r: 1 }; this.fState = null;
+  }
   // Fingers (3 joints each, thumbs included): the relaxed curl, closing loosely with effort (running), and alive: they
   // trail the hand's swing as real ones do (a hand swinging forward flicks them open a little, slowing it lets them
   // curl back; a damped spring on the wrist's forward speed, ~6 degrees at a walk, the fingertips moving most), and each
@@ -245,8 +250,10 @@ export class HumanRig {
         // direction, levelled, is tiny and noisy when it points nearly straight down at push-off: the toes spun round)
         const f = G(`${S}Toe`).sub(G(`${S}Ankle`)).normalize(), fsd = this.sideMem[`foot_${sd}`] || G('LeftHip').sub(G('RightHip'));
         const side = t[1].set(fsd.x, 0, fsd.z).normalize(), flat = t[0].set(side.z, 0, -side.x);
-        // (its sign held from frame to frame: kicked up behind at push-off, the foot itself points backwards)
-        const tf = (this.toeFwd ||= {}), ref = tf[sd] || t[2].set(f.x, 0, f.z);
+        // (its sign held from frame to frame - kicked up behind at push-off, the foot itself points backwards - and taken
+        // afresh from the foot whenever it is planted and level, so a wrong sign never sticks)
+        const tf = (this.toeFwd ||= {}), cw = Math.min(1, Math.max(0, c[k - 1] ?? 0, c[k] ?? 0));
+        const ref = !tf[sd] || (cw > 0.5 && Math.hypot(f.x, f.z) > 0.6) ? t[2].set(f.x, 0, f.z) : tf[sd];
         if (flat.dot(ref) < 0) flat.negate(); tf[sd] = flat.clone();
         // (contact eased over ~0.08 s: the recordings' contacts switch in a frame, and so did the toes)
         const tw = (this.toeW ||= { l: 1, r: 1 }); tw[sd] += (Math.min(1, Math.max(0, c[k])) - tw[sd]) * (1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.08));

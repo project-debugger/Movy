@@ -184,6 +184,11 @@ current pose + joint velocities ──────────────┘   
   pelvis ~5 degrees from standing): a straight stand, a curved, forward-tipped walk. Real people keep their standing
   spine walking, leaning ~2 degrees; running ~7 from the ankles with a straight back. The database turns each segment
   (hips to lower spine ... neck to head) of every clip to that, judged on its walking (or else running) frames.
+- **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
+  frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5
+  frames), is lightly smoothed (Gaussian, 1.2 frames; subject 104: 4), and any burst still jumping over 10 degrees is
+  rebuilt across its neighbours; ankles, steps and contacts untouched. In a minute of random phone-like play, leg bone
+  snaps over 10 degrees in a frame: 60-176 -> 14-18; over 15: dozens -> 0-4.
 - **Feet, toes and knees on the character**: feet take their side axis from the foot itself (level, square to where it
   points; the hips' axis flipped feet and toes in sharp turns); toes lie flat on the ground while the ball of the foot
   is down and line up with the foot in the air (the recordings' toe joints are noise); the knee's pointing direction

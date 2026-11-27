@@ -52,11 +52,24 @@ SELECTION = (
     + [("CMU_35_01_walk.bvh", 0, None), ("CMU_35_02_walk.bvh", 0, None)]
     + [(f"CMU_35_{i}_run.bvh", 0, None) for i in r2(17, 21)] + [(f"CMU_35_{i}loop_run.bvh", 0, None) for i in (17, 20, 21)]
     + [(f"CMU_127_{i:02d}_run.bvh", 0, None) for i in r2(3, 20)]
-    + [(f"CMU_104_{i:02d}_run.bvh", 0, None) for i in (6, 8, 9, 10, 53, 54, 56, 57)]
+    + [(f"CMU_104_{i:02d}_run.bvh", 0, None) for i in (6, 8, 9, 10, 53, 54, 56, 57)]  # (noisy feet: filtered harder below)
     + [("Neutral_ID.bvh", 0, 1500), ("Neutral_SW.bvh", 0, 900)]
     + [("BentKnees_ID.bvh", 0, None), ("BentKnees_FW.bvh", 0, 1800), ("BentKnees_TR1.bvh", 0, 2400), ("BentKnees_BW.bvh", 0, 1200),
        ("BentKnees_SW.bvh", 0, 1200)]
 )
+
+
+def median5(x: np.ndarray) -> np.ndarray:
+    """Running median of 5 frames along axis 0 (edges repeated)."""
+    p = np.concatenate([x[:1], x[:1], x, x[-1:], x[-1:]])
+    return np.median(np.stack([p[i:i + len(x)] for i in range(5)]), axis=0)
+
+
+def gauss(x: np.ndarray, sigma: float) -> np.ndarray:
+    """Gaussian smoothing along axis 0 (edges repeated)."""
+    r = int(np.ceil(3 * sigma)); k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2); k /= k.sum()
+    p = np.concatenate([np.repeat(x[:1], r, 0), x, np.repeat(x[-1:], r, 0)])
+    return sum(k[i] * p[i:i + len(x)] for i in range(2 * r + 1))
 
 
 def gguf_bytes(kvs: list, tensors: list) -> bytes:
@@ -179,6 +192,31 @@ def main() -> int:
             c_, s_ = np.cos(d), np.sin(d)
             for j, sg in ((lh, 1), (rh, -1)):
                 w = sg * v; L[:, j, 0] = mid[:, 0] + c_ * w[:, 0] - s_ * w[:, 1]; L[:, j, 1] = mid[:, 1] + s_ * w[:, 0] + c_ * w[:, 1]
+        # feet: the recordings' foot markers jitter (375 frames where the ankle-to-toe direction jumps over 8 degrees for
+        # a frame and back, up to 27): on the character the foot snapped. The direction of each foot (ankle -> toe, toe ->
+        # toe tip) loses its one-frame spikes (median of 5 frames) and is lightly smoothed (Gaussian, 1.2 frames), each
+        # bone keeping its length; ankles, and so steps and contacts, untouched
+        L = L.copy()
+        for side in ("Left", "Right"):
+            for a_, b_, rest in ((f"{side}Ankle", f"{side}Toe", [f"{side}Toe", f"{side}ToeEnd"]), (f"{side}Toe", f"{side}ToeEnd", [f"{side}ToeEnd"])):
+                v = L[:, ix[b_]] - L[:, ix[a_]]; ln = np.linalg.norm(v, axis=1, keepdims=True)
+                u = v / np.maximum(ln, 1e-6)
+                # (CMU subject 104's foot markers jitter throughout, spikes of 9-28 degrees several frames long: twice)
+                for _ in range(2 if "_104_" in name else 1): u = median5(u)
+                u = gauss(u, 4.0 if "_104_" in name else 1.2)
+                # what still jumps over 10 degrees from its neighbours' midpoint (bursts of bad marker data a few frames
+                # long) is rebuilt by blending across from 4 frames before to 4 after
+                u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-6)
+                for _ in range(3):
+                    mid = u[:-2] + u[2:]; mid /= np.maximum(np.linalg.norm(mid, axis=1, keepdims=True), 1e-6)
+                    bad = np.where(np.degrees(np.arccos(np.clip(np.sum(u[1:-1] * mid, 1), -1, 1))) > 10)[0] + 1
+                    if not len(bad): break
+                    for f in bad:
+                        a0, a1 = max(0, f - 4), min(F - 1, f + 4)
+                        for g in range(a0 + 1, a1): w = (g - a0) / (a1 - a0); u[g] = u[a0] * (1 - w) + u[a1] * w
+                        u[a0 + 1:a1] /= np.maximum(np.linalg.norm(u[a0 + 1:a1], axis=1, keepdims=True), 1e-6)
+                shift = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-6) * ln - v
+                for j in rest: L[:, ix[j]] += shift
         pose.append(np.round(L.reshape(F, -1) * 1000).astype(np.int16))
         root.append(np.round(np.concatenate([dl * 1000, dy[:, None] * 1e4], 1)).astype(np.int16))
         cont.append(con.astype(np.int8))

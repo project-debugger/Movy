@@ -74,6 +74,7 @@ export class NeuralHuman {
     this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.runIn = 0; this.speedAvg = 0; this.footCorr = [0, 0]; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0; this.stillW = 1;
     this.locks = [0, 1].map(() => ({ on: false, a: [0, 0], t: [0, 0], off: [0, 0], gx: 0, gz: 0, re: null }));
     if (this.moves) this.mmReset();
+    this.rig?.resetState?.();
     this.world = this.toWorldPose(); this.plantFeet(this.world, 1 / 60);
     this.prevWorld = this.world; this.prev2World = this.world; this.Wi = new Float32Array(P * 3);
     this.X = new Float32Array(this.net.nx); this.G = new Float32Array(this.net.ng);
