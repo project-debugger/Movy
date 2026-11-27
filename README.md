@@ -180,7 +180,9 @@ current pose + joint velocities ──────────────┘   
   frame or two in turns (knees snapping at up to ~1000 m/s^2; now ~210-300, as walking and running straight).
 - **Posture**: CMU's pelvises tilt side to side ~3x as much as 100STYLE's (a hip-swinging strut), so the database
   halves that tilt; CMU's collarbones rode ~25 degrees higher (a constant shrug), so its shoulders are lowered to
-  100STYLE's relaxed level, the arm swing untouched.
+  100STYLE's relaxed level, the arm swing untouched. Their upper backs rounded ~6 degrees further forward and their necks jutted
+  ~11 further than 100STYLE's (a crooked, head-forward walk): the database turns the upper body back to 100STYLE's
+  upright walk (trunk 4.6 degrees from vertical walking, was 7.3; hips and lower back, the lean of a run, untouched).
 - **Jumping**: `Space` searches only the jump recordings' wind-ups (0.47 to 0.17 s before take-off), so how the
   character is moving picks the jump: standing still a standing jump, walking a forward jump, running a running jump.
   The jump then plays as recorded, with no steering in the air, until 0.1 s after landing, when matching carries the

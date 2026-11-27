@@ -100,6 +100,19 @@ def main() -> int:
     fw = body([c for c in clips if c[0] == "Neutral_FW.bvh"][0][2])
     ref_elev = {sd: float(np.mean(elev(fw, sd))) for sd in ("Left", "Right")}
     print("100STYLE walking collarbone elevation", {k: round(v, 1) for k, v in ref_elev.items()}, flush=True)
+    # upright upper body: forward lean (deg from vertical, body frame) of the upper back (Chest3 -> Neck) and the neck
+    # (Neck -> Head) in 100STYLE's neutral walk, the reference CMU's are straightened to
+    parents = clips[0][1].parents
+    def below(j):  # j and every joint hanging from it
+        out, grow = {j}, True
+        while grow:
+            grow = False
+            for k, pk in enumerate(parents):
+                if pk in out and k not in out: out.add(k); grow = True
+        return sorted(out)
+    pitch = lambda L, a, b: np.degrees(np.arctan2(L[:, ix[b], 2] - L[:, ix[a], 2], L[:, ix[b], 1] - L[:, ix[a], 1]))
+    ref_pitch = {seg: float(np.mean(pitch(fw, *seg))) for seg in (("Chest3", "Neck"), ("Neck", "Head"))}
+    print("100STYLE walking upper back / neck lean", {k[0]: round(v, 1) for k, v in ref_pitch.items()}, flush=True)
     pose, root, cont, table, missing = [], [], [], [], []
     for name, f0, f1 in selection:
         if name not in pool:
@@ -135,6 +148,16 @@ def main() -> int:
                 shift = nv - v
                 for j in ("Shoulder", "Elbow", "Wrist", "WristEnd"):
                     L[:, ix[f"{side}{j}"]] += shift
+            # hunch: CMU's walkers' upper backs round ~6 degrees further forward than 100STYLE's and their necks jut
+            # ~11 further (on the character: a crooked, head-forward walk). Everything above the upper back turns back
+            # about Chest3, then everything above the neck about the neck, by the clip's mean excess over 100STYLE's
+            # (a constant: the recorded movement stays; hips and lower back, the lean of a run, untouched)
+            for a_, b_ in (("Chest3", "Neck"), ("Neck", "Head")):
+                d = np.radians(max(0.0, np.mean(pitch(L, a_, b_)) - ref_pitch[(a_, b_)]))
+                o = L[:, ix[a_]][:, None, :]; idx = [k for k in below(ix[a_]) if k != ix[a_]]
+                v = L[:, idx] - o; y, z = v[..., 1].copy(), v[..., 2].copy()
+                v[..., 1] = y * np.cos(d) + z * np.sin(d); v[..., 2] = z * np.cos(d) - y * np.sin(d)
+                L[:, idx] = o + v
             # hip sway: CMU's pelvises tilt side to side ~3x as much as 100STYLE's neutral walker (roll s.d. 5-7 vs 1.6
             # degrees): a swaggering, hip-swinging strut. The tilt about the clip's mean is halved (the hip joints turn
             # about their midpoint in the body's frontal plane; the legs follow them)
