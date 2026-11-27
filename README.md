@@ -25,13 +25,15 @@ python3 -m http.server 8000
 
 Pick a character in the menu: **Human**, or one of 10 animals (dog, wolf, fox, cat, horse, bear, elephant, tiger,
 jaguar, rabbit). Add `?animal=horse` or `?animal=human` to the address to start with one. On a phone, a joystick
-and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Run, Jump, Crouch, Strafe).
+and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Run, Jump, Crouch, Strafe, 1st for first person).
 
 - **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
 - **Human**: `WASD` walk, `Shift` run (from a standstill it walks a few steps and breaks into the run off a planted
   foot, about 1.5 s after setting off, as people do), `Space` jump (a standing, forward or running jump, whichever
   fits how it is moving), hold `X` to crouch (crouched standing and walking), hold `C` to strafe (keep facing where the
-  camera looks, so `A`/`D` side-step and `S` walks backwards).
+  camera looks, so `A`/`D` side-step and `S` walks backwards), `V` first person: the camera at the eyes (head bob
+  mostly smoothed out), the body below it (look down to see the legs walking), always facing where you look while the
+  legs walk any way, the upper body bending with the view up and down.
 - Drag to turn the camera, wheel to zoom.
 
 ![The demo: a wolf trotting, with the animal picker, speed and per-frame cost](docs/images/demo.jpg)
@@ -46,7 +48,7 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 | `runtime/web/motionmatch.js` | `MotionDB`: motion matching over that database (search features, mirrored copies, a 0.5 ms brute-force search, inertialized blends) |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run / sprint, runs that start off a planted foot, facing separate from travel for strafing, smooth stops, root motion kept honest by the planted feet, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and, without a character file, a clothed body built from shapes |
-| `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, hands rest in a relaxed curl and close as it runs; biceps swell with elbow bend and forearms with grip (skin and sleeves alike), quadriceps tense while a leg carries the body on a bent knee and calves on push-off and landing (through the jeans) |
+| `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, fingers (3 joints each, thumbs too) rest in a relaxed curl, close loosely as it runs, trail the hand's swing like real ones and each drift on their own a little; biceps swell with elbow bend and forearms with grip (skin and sleeves alike), quadriceps tense while a leg carries the body on a bent knee and calves on push-off and landing (through the jeans) |
 | `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, muscles that tense in their bellies (not whole limbs) with load, joint bend and effort, breathing, a belly that sways under its own weight |
 | `runtime/web/rabbitgait.js` | The rabbit's own gait (hop-walk and half-bound) for legs and back, steered by the network |
 | `runtime/web/animals.js` | Per-species proportions, speeds and styles (also draws a simple primitive body when no model is loaded) |

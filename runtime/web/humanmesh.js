@@ -148,6 +148,32 @@ export class HumanRig {
       mat.customProgramCacheKey = () => 'human-muscle-2'; mat.needsUpdate = true; this.muscleMats.push(mat);
     }
   }
+  // Fingers (3 joints each, thumbs included): the relaxed curl, closing loosely with effort (running), and alive: they
+  // trail the hand's swing as real ones do (a hand swinging forward flicks them open a little, slowing it lets them
+  // curl back; a damped spring on the wrist's forward speed, ~6 degrees at a walk, the fingertips moving most), and each
+  // drifts on its own a few degrees, slowly (most visible standing). Each finger has its own timing, so no two move
+  // together.
+  fingers(W, look, grip) {
+    const dt = look?.dt ?? 1 / 60, ix = this.ix; this.fT = (this.fT ?? 0) + dt;
+    const yaw = look?.face ?? 0, fx = Math.sin(yaw), fz = Math.cos(yaw), still = 1 - (look?.move ?? 0);
+    const fs = (this.fState ||= { l: { pw: null, v: 0, vs: 0, s: 0, sv: 0 }, r: { pw: null, v: 0, vs: 0, s: 0, sv: 0 } });
+    const FW = { index: 0.8, middle: 1, ring: 1.1, pinky: 1.25, thumb: 0.4 }, JW = [0.55, 1, 1.25], PH = { index: 0.3, middle: 1.7, ring: 3.1, pinky: 4.4, thumb: 5.6 };
+    for (const [sd, S] of [['l', 'Left'], ['r', 'Right']]) {
+      const st = fs[sd], j = ix[`${S}Wrist`] * 3, x = W[j], z = W[j + 2];
+      const v = st.pw ? ((x - st.pw[0]) * fx + (z - st.pw[1]) * fz) / dt : 0; st.pw = [x, z];
+      st.vs += (v - st.vs) * (1 - Math.exp(-dt / 0.12));
+      // spring (~3 Hz, lightly damped) toward the lag between the hand's speed and its recent average
+      const target = Math.max(-1, Math.min(1, (st.vs - v) * 0.9)), w0 = 2 * Math.PI * 3;
+      st.sv += (w0 * w0 * (target - st.s) - 2 * 0.5 * w0 * st.sv) * dt; st.s += st.sv * dt;
+      for (const [n, g] of Object.entries(this.grip)) {
+        if (!n.endsWith(`_${sd}`)) continue;
+        const f = n.split('_')[0], k = +n.split('_')[1] - 1;
+        const fid = (0.6 + 1.2 * still) * (Math.sin(this.fT * (1.1 + 0.37 * PH[f]) + PH[f] + (sd === 'l' ? 0 : 2.1)) * 0.6 + Math.sin(this.fT * (0.53 + 0.11 * PH[f]) + 2 * PH[f]) * 0.4);
+        const deg = (st.s * 6 + fid * 2.2) * FW[f] * JW[k];
+        this.curl[n].setFromAxisAngle(g.axis, Math.max(0, g.a + (g.b - g.a) * grip + deg * Math.PI / 180));
+      }
+    }
+  }
   // segments of the network whose turning (relative to standing) turns a bone: [primary direction, secondary direction]
   relDefs() {
     const d = (a, b) => (G) => G(b).sub(G(a));
@@ -203,12 +229,9 @@ export class HumanRig {
     m.normalize().multiplyScalar(k); f.multiplyScalar(1 - k);
     return out.copy(m).add(f).normalize();
   }
-  // W: world positions [P*3] (after foot planting); look: { yaw, pitch } head glance (radians); grip 0 (relaxed) - 1 (running)
+  // W: world positions [P*3] (after foot planting); look: { yaw, pitch } head glance (radians), aim (first-person view
+  // pitch, radians, + down); grip 0 (relaxed) - 1 (running)
   pose(W, look, grip = 0) {
-    if (Math.abs(grip - (this.gripNow ?? 0)) > 0.01) {
-      this.gripNow = grip;
-      for (const [n, g] of Object.entries(this.grip)) this.curl[n].setFromAxisAngle(g.axis, g.a + (g.b - g.a) * grip);
-    }
     const T = this.T, ix = this.ix, b = this.b, qW = this.qW, t = this.tmp;
     this.defs = this.defs || this.relDefs();
     const G = (n) => new T.Vector3(W[ix[n] * 3], W[ix[n] * 3 + 1], W[ix[n] * 3 + 2]);
@@ -261,6 +284,12 @@ export class HumanRig {
     if (look && (look.yaw || look.pitch)) {
       const up = t[0].set(0, 1, 0).applyQuaternion(qW.head), side = t[1].set(1, 0, 0).applyQuaternion(qW.head);
       qW.head.premultiply(this.q1.setFromAxisAngle(up, look.yaw || 0)).premultiply(this.q2.setFromAxisAngle(side, look.pitch || 0));
+    }
+    // aiming (first person: look.aim, radians, + looking down): the upper body follows the view up and down, the bend
+    // shared up the spine (most in the neck and head) while the legs keep walking
+    if (look?.aim) {
+      const f = look.face ?? 0, left = t[0].set(Math.cos(f), 0, -Math.sin(f));
+      for (const [n, k] of [['spine_02', 0.1], ['spine_03', 0.22], ['neck_01', 0.5], ['head', 1]]) qW[n].premultiply(this.q1.setFromAxisAngle(left, look.aim * k));
     }
     // pelvis placed so the character's hip joints sit on the network's
     const mid = G('LeftHip').add(G('RightHip')).multiplyScalar(0.5); mid.y += this.hipDrop;
@@ -357,6 +386,7 @@ export class HumanRig {
         if (i) { f2.z = nq; f2.w = nc; } else { f2.x = nq; f2.y = nc; }
       });
     }
+    this.fingers(W, look, grip);
     // world -> local, parents first; fingers keep their relaxed curl
     for (const n of this.order) {
       const bone = b[n], p = bone.parent && bone.parent.isBone ? qW[bone.parent.name] : null;

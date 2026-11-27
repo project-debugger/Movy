@@ -51,7 +51,7 @@
 <div id="tbtns" aria-label="Actions"></div>
 <div id="credit"></div>
 <div id="keys"><span><b>WASD</b>move</span><span class="a"><b>Shift</b>gallop</span><span class="h"><b>Shift</b>run</span><span class="a"><b>Z</b>walk</span>
-  <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>Space</b>jump</span><span class="h"><b>X</b>crouch (hold)</span><span class="h"><b>C</b>strafe (face the camera)</span>
+  <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>Space</b>jump</span><span class="h"><b>X</b>crouch (hold)</span><span class="h"><b>V</b>first person</span><span class="h"><b>C</b>strafe (face the camera)</span>
   <span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
 <script type="importmap">{ "imports": { "three": "./runtime/web/vendor/three/three.module.min.js", "three/addons/": "./runtime/web/vendor/three/addons/" } }</script>
 <script type="module">
@@ -82,10 +82,11 @@ const grid = new THREE.GridHelper(400, 400, '#8e877b', '#a39c8f'); grid.position
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
 // ---- input: keyboard, mouse / touch camera, on-screen joystick on touch screens
-const keys = new Set(), cam = { yaw: Math.PI * 0.85, pitch: 0.32, dist: 1 }, joy = [0, 0]; let pending = null;
+const keys = new Set(), cam = { yaw: Math.PI * 0.85, pitch: 0.32, dist: 1, fp: false, fpPitch: 0.15 }, joy = [0, 0]; let pending = null;
 addEventListener('keydown', (e) => {
   if (e.repeat || e.target.tagName === 'SELECT') return; keys.add(e.code);
   pending = { Space: 'jump', KeyE: 'sit', KeyL: 'block' }[e.code] || pending;
+  if (e.code === 'KeyV' && animal?.isHuman) setFP(!cam.fp);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -93,7 +94,10 @@ let drag = null;
 const cv = renderer.domElement;
 cv.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); });
 cv.addEventListener('pointermove', (e) => {
-  if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * 0.006; cam.pitch = Math.min(1.2, Math.max(0.05, cam.pitch + (e.clientY - drag[1]) * 0.004)); drag = [e.clientX, e.clientY];
+  if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * 0.006;
+  if (cam.fp) cam.fpPitch = Math.min(1.45, Math.max(-1.1, cam.fpPitch + (e.clientY - drag[1]) * 0.004)); // first person: drag down looks down
+  else cam.pitch = Math.min(1.2, Math.max(0.05, cam.pitch + (e.clientY - drag[1]) * 0.004));
+  drag = [e.clientX, e.clientY];
 });
 cv.addEventListener('pointerup', () => { drag = null; });
 cv.addEventListener('wheel', (e) => { cam.dist = Math.min(3, Math.max(0.4, cam.dist * Math.exp(e.deltaY * 0.001))); }, { passive: true });
@@ -109,15 +113,15 @@ joyEl.addEventListener('pointermove', (e) => { if (joyEl.hasPointerCapture(e.poi
 joyEl.addEventListener('pointerup', () => { joy[0] = joy[1] = 0; knob.style.transform = ''; });
 joyEl.addEventListener('pointercancel', () => { joy[0] = joy[1] = 0; knob.style.transform = ''; });
 // touch action buttons: toggles (gallop / run, crouch, strafe) and one-shot actions (jump, leap, lie down, rear up)
-const touchState = { fast: false, strafe: false, crouch: false };
+const touchState = { fast: false, strafe: false, crouch: false, fp: false };
 function setTouchButtons(human) {
-  const box = $('#tbtns'); box.replaceChildren(); touchState.fast = touchState.strafe = touchState.crouch = false;
-  const defs = human ? [['Run', 'fast'], ['Jump', 'jump'], ['Crouch', 'crouch'], ['Strafe', 'strafe']] : [['Gallop', 'fast'], ['Leap', 'jump'], ['Lie down', 'sit'], ['Rear up', 'block']];
+  const box = $('#tbtns'); box.replaceChildren(); touchState.fast = touchState.strafe = touchState.crouch = touchState.fp = false;
+  const defs = human ? [['Run', 'fast'], ['Jump', 'jump'], ['Crouch', 'crouch'], ['Strafe', 'strafe'], ['1st', 'fp']] : [['Gallop', 'fast'], ['Leap', 'jump'], ['Lie down', 'sit'], ['Rear up', 'block']];
   for (const [label, what] of defs) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.id = `t-${what}`;
     const toggle = what in touchState; if (toggle) b.setAttribute('aria-pressed', 'false');
     b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation();
-      if (toggle) { touchState[what] = !touchState[what]; b.setAttribute('aria-pressed', String(touchState[what])); } else pending = what; });
+      if (toggle) { touchState[what] = !touchState[what]; b.setAttribute('aria-pressed', String(touchState[what])); if (what === 'fp') setFP(touchState.fp); } else pending = what; });
     box.append(b);
   }
 }
@@ -134,7 +138,7 @@ function command() {
   if (animal?.isHuman && (keys.has('KeyX') || touchState.crouch)) gait = 'crouch';
   const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw); // camera-relative: forward (fx, fz), right (-fz, fx)
   const action = pending; pending = null;
-  const face = keys.has('KeyC') || (animal?.isHuman && touchState.strafe) ? [fx, fz] : null; // strafe: keep facing where the camera looks
+  const face = keys.has('KeyC') || (animal?.isHuman && (touchState.strafe || cam.fp)) ? [fx, fz] : null; // strafe (and first person): keep facing where the camera looks
   return { move: [-fz * ix + fx * iy, fx * ix + fz * iy], gait, action, face };
 }
 
@@ -171,7 +175,7 @@ async function setAnimal(key) {
   animal?.dispose();
   animal = next; animal.teleport(xz[0], xz[1], yaw);
   document.body.classList.toggle('human', key === 'human');
-  setTouchButtons(key === 'human');
+  const wasFP = cam.fp; setTouchButtons(key === 'human'); setFP(wasFP && key === 'human');
   const cr = $('#credit'); cr.replaceChildren();
   const link = (text, href) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text; return a; };
   if (key === 'human') cr.append('Motion: ', link('100STYLE', 'https://zenodo.org/records/8127870'), ' (Mason, Starke, Komura), CC BY 4.0, and ',
@@ -185,6 +189,17 @@ async function setAnimal(key) {
 sel.addEventListener('change', () => setAnimal(sel.value).then(() => sel.blur()));
 await setAnimal(sel.value);
 
+// ---- first person (human): the camera at the eyes, the body below it walking (look down to see the legs); the body
+// faces where the camera looks, so A/D side-step and S walks backwards while the upper body follows the view up and
+// down. The head is folded away (its bone scaled to nothing) so the camera does not see the inside of it.
+function setFP(on) {
+  cam.fp = !!on && !!animal?.isHuman; touchState.fp = cam.fp;
+  const b = $('#t-fp'); if (b) b.setAttribute('aria-pressed', String(cam.fp));
+  const head = animal?.rig?.b?.head; if (head) head.scale.setScalar(cam.fp ? 1e-3 : 1);
+  if (animal) animal.aim = 0;
+  camera.near = cam.fp ? 0.03 : 0.05; camera.fov = cam.fp ? 70 : 45; camera.updateProjectionMatrix(); // (a first-person game's wider view)
+}
+const eyeF = { y: null };
 // ---- loop
 let last = performance.now(), cost = 0; const camF = { who: null };
 renderer.setAnimationLoop((now) => {
@@ -202,8 +217,18 @@ renderer.setAnimationLoop((now) => {
         const j0 = camF[p] - (camF[g] ?? tp), j1 = camF[v] - tv + j0 * w; camF[p] = tp + (j0 + j1 * dt) * e; camF[v] = tv + (camF[v] - tv - j1 * w * dt) * e; camF[g] = tp;
       } }
     const x = camF.x, z = camF.z, size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = cam.look ?? (animal.isHuman ? 1.0 : size * 0.7);
-    camera.position.set(x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * d, h + Math.sin(cam.pitch) * d, z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * d);
-    camera.lookAt(x, h, z);
+    if (cam.fp && animal.rig) {
+      // eyes: above and in front of the head bone (its base), the bob of each step mostly smoothed out (a real head
+      // stays steadier than the body; most first-person games keep only a trace of it)
+      animal.aim = cam.fpPitch;
+      const hp = animal.rig.b.head.getWorldPosition(new THREE.Vector3()), fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw);
+      const ey = hp.y + 0.09; eyeF.y = eyeF.y == null ? ey : eyeF.y + (ey - eyeF.y) * (1 - Math.exp(-dt / 0.12));
+      camera.position.set(hp.x + fx * 0.07, eyeF.y, hp.z + fz * 0.07);
+      camera.lookAt(camera.position.x + fx * Math.cos(cam.fpPitch), eyeF.y - Math.sin(cam.fpPitch), camera.position.z + fz * Math.cos(cam.fpPitch));
+    } else {
+      camera.position.set(x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * d, h + Math.sin(cam.pitch) * d, z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * d);
+      camera.lookAt(x, h, z);
+    }
     sun.position.set(x + 6, 10, z + 4); sun.target.position.set(x, 0, z);
     $('#speed').textContent = `${animal.speed.toFixed(1)} m/s`; $('#cost').textContent = `net+rig ${cost.toFixed(2)} ms`;
   }
