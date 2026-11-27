@@ -25,12 +25,13 @@ python3 -m http.server 8000
 
 Pick a character in the menu: **Human**, or one of 10 animals (dog, wolf, fox, cat, horse, bear, elephant, tiger,
 jaguar, rabbit). Add `?animal=horse` or `?animal=human` to the address to start with one. On a phone, a joystick
-and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Run, Strafe).
+and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Run, Jump, Crouch, Strafe).
 
 - **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
 - **Human**: `WASD` walk, `Shift` run (from a standstill it walks a few steps and breaks into the run off a planted
-  foot, about 1.5 s after setting off, as people do), hold `C` to strafe (keep facing where the camera looks, so
-  `A`/`D` side-step and `S` walks backwards).
+  foot, about 1.5 s after setting off, as people do), `Space` jump (a standing, forward or running jump, whichever
+  fits how it is moving), hold `X` to crouch (crouched standing and walking), hold `C` to strafe (keep facing where the
+  camera looks, so `A`/`D` side-step and `S` walks backwards).
 - Drag to turn the camera, wheel to zoom.
 
 ![The demo: a wolf trotting, with the animal picker, speed and per-frame cost](docs/images/demo.jpg)
@@ -41,11 +42,11 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 |---|---|
 | `models/Movy-Animals.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
 | `models/Movy-Humans.gguf` | The human model: 0.52 M weights, same format, 0.55 MB |
-| `models/Movy-Moves.gguf` | The human's motion database for motion matching: 5.9 minutes of real recorded walking, turning, running, stopping, side and back steps and standing (CMU and 100STYLE motion capture, retargeted), 16-bit, 3.8 MB |
+| `models/Movy-Moves.gguf` | The human's motion database for motion matching: 8.6 minutes of real recorded walking, turning, running, stopping, side and back steps, standing, jumping and crouching (CMU and 100STYLE motion capture, retargeted), 16-bit, 5.5 MB |
 | `runtime/web/motionmatch.js` | `MotionDB`: motion matching over that database (search features, mirrored copies, a 0.5 ms brute-force search, inertialized blends) |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run / sprint, runs that start off a planted foot, facing separate from travel for strafing, smooth stops, root motion kept honest by the planted feet, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and, without a character file, a clothed body built from shapes |
-| `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, hands rest in a relaxed curl and close as it runs |
+| `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, hands rest in a relaxed curl and close as it runs; biceps swell with elbow bend and forearms with grip (skin and sleeves alike) |
 | `runtime/web/animalmesh.js` | Drives a skinned glTF animal from the network's joints: bone map per model, two-bone leg IK, flat planted paws, head and neck limits, twist limits, soles kept on the ground, tail follow-through springs, per-species back stiffness, muscles that tense in their bellies (not whole limbs) with load, joint bend and effort, breathing, a belly that sways under its own weight |
 | `runtime/web/rabbitgait.js` | The rabbit's own gait (hop-walk and half-bound) for legs and back, steered by the network |
 | `runtime/web/animals.js` | Per-species proportions, speeds and styles (also draws a simple primitive body when no model is loaded) |
@@ -76,9 +77,10 @@ const wolf = new NeuralAnimal(THREE, scene, 'wolf', animalNet, model);
 const body = await loadHumanModel(THREE, fetchBuffer);            // assets/models/human.glb (or leave it out: a body built from shapes)
 const person = new NeuralHuman(THREE, scene, humanNet, { model: body });
 
-// every frame: world-space direction (x, z), a gait, an optional one-shot action (animals) or facing (humans)
+// every frame: world-space direction (x, z), a gait, an optional one-shot action and (humans) facing
 wolf.update({ move: [0, 1], gait: 'run', action: null }, dt);    // gaits 'walk' | 'run' | 'sprint'; actions 'jump', 'sit', 'block' (rear up)
-person.update({ move: [1, 0], gait: 'walk', face: [0, 1] }, dt);  // gaits 'crouch' (slow walk) | 'walk' | 'run' | 'sprint'; face: null = face the travel direction
+person.update({ move: [1, 0], gait: 'walk', face: [0, 1] }, dt);  // gaits 'crouch' | 'walk' | 'run' | 'sprint'; face: null = face the travel direction;
+                                                                  // with motion matching (opts.moves), action: 'jump' and 'crouch' crouches (else: slowest walk)
 wolf.speed; person.speed;          // current ground speed, m/s
 wolf.worldXZ(); person.worldXZ();  // position, for your camera
 ```
@@ -154,16 +156,25 @@ current pose + joint velocities ──────────────┘   
 - **Database** (`training/build_motion_db.py`): CMU subject 16 (walks, veers, 90-degree turns, slow stops; runs with
   veers, turns and sudden stops), 69 (walking and turning round, turning on the spot, walking backwards), 35, 104 and
   127 (straight walks and runs, fast runs, starts and stops), three steady runs looped into 8 s runs, and 100STYLE's
-  standing and side-stepping: 21,139 frames at 60 fps, every one also used mirrored, so a turn recorded one way serves
-  both. Positions in the body's frame in millimetres (int16), root motion per frame, heel and ball contacts.
+  standing and side-stepping; jumps (CMU 16: standing, high and forward jumps; 127: running jumps over an obstacle) and
+  100STYLE's Crouched style (crouched standing, walking forwards, backwards, sideways and turning): 31,082 frames at
+  60 fps, every one also used mirrored, so a turn recorded one way serves both. Positions in the body's frame in
+  millimetres (int16), root motion per frame, heel and ball contacts, and each recording's kind (moving, jump, crouch).
 - **Search** (`runtime/web/motionmatch.js`): 27 features per frame (feet positions and velocities, hip velocity, the
   root's position and facing a third, two thirds and one second ahead), each group normalised and weighted; a brute
-  force pass over all 42,278 frames takes 0.5 ms. It runs ten times a second, at once when the input changes sharply,
+  force pass over all 62,164 frames takes 0.5 ms; it only looks at frames of the kind wanted (crouched ones while
+  crouch is held). It runs ten times a second, at once when the input changes sharply,
   and when a recording runs out; it jumps only when the new match is clearly better than playing on, and never to the
   frames just behind or ahead of the one playing (jumping back a few frames again and again made a recording loop on the
   spot). It jumps ~2 times a second.
 - **Blends**: inertialization: at a jump the old pose's offset from the new one and its velocity decay on a critically
-  damped spring (half-life 0.1 s), so nothing pops and nothing cross-fades into mush.
+  damped spring (half-life 0.1 s; 0.2 s crouching down or standing up), so nothing pops and nothing cross-fades into
+  mush.
+- **Jumping**: `Space` searches only the jump recordings' wind-ups (0.47 to 0.17 s before take-off), so how the
+  character is moving picks the jump: standing still a standing jump, walking a forward jump, running a running jump.
+  The jump then plays as recorded, with no steering in the air, until 0.1 s after landing, when matching carries the
+  landing into a run, a walk or a stop as the stick asks. Off the ground within ~0.25 s from standing; the hips rise
+  27-30 cm, ~0.45 s in the air.
 - **Steering**: the player's input drives a "simulation" point on a velocity spring; the character's root moves exactly
   as the recording moves, pulled toward the simulation (half-life 0.2 s, facing 0.15 s), which stays within 25 cm of
   it. Side and back steps go at the recorded side-steppers' pace (~0.6 m/s).

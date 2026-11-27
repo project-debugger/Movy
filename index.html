@@ -51,7 +51,7 @@
 <div id="tbtns" aria-label="Actions"></div>
 <div id="credit"></div>
 <div id="keys"><span><b>WASD</b>move</span><span class="a"><b>Shift</b>gallop</span><span class="h"><b>Shift</b>run</span><span class="a"><b>Z</b>walk</span>
-  <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>C</b>strafe (face the camera)</span>
+  <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>Space</b>jump</span><span class="h"><b>X</b>crouch (hold)</span><span class="h"><b>C</b>strafe (face the camera)</span>
   <span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
 <script type="importmap">{ "imports": { "three": "./runtime/web/vendor/three/three.module.min.js", "three/addons/": "./runtime/web/vendor/three/addons/" } }</script>
 <script type="module">
@@ -108,11 +108,11 @@ joyEl.addEventListener('pointerdown', (e) => { joyEl.setPointerCapture(e.pointer
 joyEl.addEventListener('pointermove', (e) => { if (joyEl.hasPointerCapture(e.pointerId)) joyMove(e); });
 joyEl.addEventListener('pointerup', () => { joy[0] = joy[1] = 0; knob.style.transform = ''; });
 joyEl.addEventListener('pointercancel', () => { joy[0] = joy[1] = 0; knob.style.transform = ''; });
-// touch action buttons: toggles (gallop / run, strafe) and one-shot actions (leap, lie down, rear up)
-const touchState = { fast: false, strafe: false };
+// touch action buttons: toggles (gallop / run, crouch, strafe) and one-shot actions (jump, leap, lie down, rear up)
+const touchState = { fast: false, strafe: false, crouch: false };
 function setTouchButtons(human) {
-  const box = $('#tbtns'); box.replaceChildren(); touchState.fast = touchState.strafe = false;
-  const defs = human ? [['Run', 'fast'], ['Strafe', 'strafe']] : [['Gallop', 'fast'], ['Leap', 'jump'], ['Lie down', 'sit'], ['Rear up', 'block']];
+  const box = $('#tbtns'); box.replaceChildren(); touchState.fast = touchState.strafe = touchState.crouch = false;
+  const defs = human ? [['Run', 'fast'], ['Jump', 'jump'], ['Crouch', 'crouch'], ['Strafe', 'strafe']] : [['Gallop', 'fast'], ['Leap', 'jump'], ['Lie down', 'sit'], ['Rear up', 'block']];
   for (const [label, what] of defs) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.id = `t-${what}`;
     const toggle = what in touchState; if (toggle) b.setAttribute('aria-pressed', 'false');
@@ -131,6 +131,7 @@ function command() {
   if (touchState.fast) gait = animal?.isHuman ? 'run' : 'sprint';
   const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
   if (keys.has('ShiftLeft') || keys.has('ShiftRight')) gait = animal?.isHuman ? 'run' : 'sprint';
+  if (animal?.isHuman && (keys.has('KeyX') || touchState.crouch)) gait = 'crouch';
   const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw); // camera-relative: forward (fx, fz), right (-fz, fx)
   const action = pending; pending = null;
   const face = keys.has('KeyC') || (animal?.isHuman && touchState.strafe) ? [fx, fz] : null; // strafe: keep facing where the camera looks

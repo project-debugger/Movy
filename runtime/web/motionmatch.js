@@ -6,6 +6,8 @@
 // player wants to go, and continues from there; the jump is blended away over ~0.1 s (inertialization: the old pose's
 // offset and velocity decay on a critically damped spring, so nothing pops). Between searches the recording simply
 // plays on. Every recording is also used mirrored left-right, so a turn recorded one way serves both.
+// Each frame is tagged with its kind (moving, jump, crouch): searches look only at the kind wanted, and a jump is
+// entered only at a recording's wind-up (see humannet.js mmStep).
 //
 //   const moves = new MotionDB(readMovyMoves(await fetchBuffer('models/Movy-Moves.gguf')));
 //   new NeuralHuman(THREE, scene, net, { model, moves });   // humannet.js then steps the matcher instead of the network
@@ -23,6 +25,8 @@ export function readMovyMoves(buf) {
 const HORIZON = [20, 40, 60];
 const GROUPS = [['feetPos', 6, 0.75], ['feetVel', 6, 1.0], ['hipVel', 3, 1.0], ['trajPos', 6, 1.4], ['trajDir', 6, 1.5]];
 export const D = GROUPS.reduce((a, g) => a + g[1], 0);
+// kinds of frame (MotionDB.tag)
+export const LOCO = 0, JUMP = 1, CROUCH = 2;
 
 export class MotionDB {
   constructor(db) {
@@ -31,8 +35,35 @@ export class MotionDB {
     this.swap = this.names.map((n) => this.names.indexOf(n.replace('Left', '#').replace('Right', 'Left').replace('#', 'Right')));
     this.clipOf = new Int32Array(this.F); this.clipEnd = new Int32Array(this.F);
     m.clips.forEach(([s, n], c) => { for (let f = s; f < s + n; f++) { this.clipOf[f] = c; this.clipEnd[f] = s + n - 1; } });
-    this.idleClip = m.clips.findIndex((c) => /_ID\./.test(c[2]));
+    this.idleClip = m.clips.findIndex((c) => /^Neutral_ID\./.test(c[2]));
     this.buildFeatures();
+    this.buildTags();
+  }
+  // What each frame may be used for (this.tag): LOCO walking, running, turning, standing; CROUCH crouched standing and
+  // walking; JUMP the jump recordings. A jump is only ever entered at its wind-up (this.jumpStart: from 0.47 s to 0.17 s
+  // before take-off), and this.landOf[f] gives the frame its feet touch down again. (Older databases: all LOCO.)
+  buildTags() {
+    const F = this.F, m = this.db.meta, L = new Float32Array(this.P * 3), hip = this.ix.Hips, hy = new Float32Array(F);
+    for (let f = 0; f < F; f++) { this.pose(f, 0, L); hy[f] = L[hip * 3 + 1]; }
+    const stand = hy[m.clips[Math.max(0, this.idleClip)][0]] || 0.99;
+    this.tag = new Uint8Array(F); this.jumpStart = new Uint8Array(F); this.landOf = new Int32Array(F).fill(-1);
+    m.clips.forEach(([s, n, , kind = 'loco']) => {
+      if (kind === 'crouch') this.tag.fill(CROUCH, s, s + n);
+      else if (kind === 'jump') {
+        this.tag.fill(JUMP, s, s + n);
+        // the jump: the longest stretch with both feet off the ground that lifts the hips well above standing
+        let best = null;
+        for (let f = s, a = -1; f <= s + n; f++) {
+          const air = f < s + n && this.contacts(f, 0).every((c) => !c);
+          if (air && a < 0) a = f;
+          if (!air && a >= 0) { let top = 0; for (let g = a; g < f; g++) top = Math.max(top, hy[g]); if (top > stand + 0.1 && (!best || f - a > best[1] - best[0])) best = [a, f]; a = -1; }
+        }
+        if (!best) return;
+        const [up, down] = best;
+        for (let f = Math.max(s, up - 28); f <= up - 10; f++) if (this.ok[f]) this.jumpStart[f] = 1;
+        for (let f = s; f < down; f++) this.landOf[f] = down;
+      }
+    });
   }
   // body-frame pose of frame f (metres), mirrored left-right if mir
   pose(f, mir, out) {
@@ -114,14 +145,16 @@ export class MotionDB {
   // best entry for a query (unnormalised features); returns [frame, mirrored, cost]
   // ban: [frame, mirrored] currently playing: the frames just behind and ahead of it in its own recording are not
   // candidates (jumping back a few frames again and again made a recording loop on the spot)
-  search(q, ban = null) {
+  // want: LOCO or CROUCH (frames of that kind) or JUMP (jump wind-ups only)
+  search(q, ban = null, want = LOCO) {
     const D_ = D, qn = this.qn || (this.qn = new Float32Array(D_)), feat = this.feat, ok = this.ok;
+    const allow = want === JUMP ? this.jumpStart : this.tag, wv = want === JUMP ? 1 : want;
     for (let d = 0; d < D_; d++) qn[d] = (q[d] - this.mean[d]) * this.scale[d];
     let best = -1, bc = Infinity, lo = -1, hi = -1, bm = -1;
     if (ban) { const c = this.db.meta.clips[this.clipOf[ban[0]]]; lo = Math.max(c[0], ban[0] - 45); hi = Math.min(c[0] + c[1] - 1, ban[0] + 15); bm = ban[1]; }
     for (let e = 0, n = this.F * 2; e < n; e++) {
       const f = e >> 1;
-      if (!ok[f] || ((e & 1) === bm && f >= lo && f <= hi)) continue;
+      if (!ok[f] || allow[f] !== wv || ((e & 1) === bm && f >= lo && f <= hi)) continue;
       let c = 0; const o = e * D_;
       for (let d = 0; d < D_ && c < bc; d++) { const t = feat[o + d] - qn[d]; c += t * t; }
       if (c < bc) { bc = c; best = e; }

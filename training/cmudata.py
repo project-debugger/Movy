@@ -280,16 +280,18 @@ def loop_run(pos: np.ndarray, ix: dict, seconds: float = 8.0, fps: int = 60):
     return np.concatenate(out)
 
 
-def load_cmu(folder: str | Path, select: str | Path, ref: BVH, ref_pos: np.ndarray, min_frames: int = 45, loops: float = 0.0):
+def load_cmu(folder: str | Path, select: str | Path, ref: BVH, ref_pos: np.ndarray, min_frames: int = 45, loops: float = 0.0, rt=None):
     """[(clip name, BVH (for names), global positions [F, 28, 3])] retargeted to the 100STYLE skeleton.
     `select`: a TSV of <path relative to folder>\t<walk|run>\t<description>. loops: also add each run's steady gait
     cycle chained into a run of this many seconds (loop_run), named ...loop_run.bvh."""
     root = Path(folder)
     rows = [l.split("\t") for l in Path(select).read_text().splitlines() if l.strip()]
-    rt = Retarget(ref, ref_pos)
+    calibrated = rt is not None   # an already calibrated Retarget (e.g. from the walks) for clips with no walks of their own
+    rt = rt or Retarget(ref, ref_pos)
     bvhs = [(r[0], r[1], load_bvh(root / r[0])) for r in rows if (root / r[0]).exists()]
-    rt.calibrate([b for _, g, b in bvhs if g == "walk"][:40])
-    rt.calibrate_spine([b for _, g, b in bvhs if g == "walk"], ref_pos)
+    if not calibrated:
+        rt.calibrate([b for _, g, b in bvhs if g == "walk"][:40])
+        rt.calibrate_spine([b for _, g, b in bvhs if g == "walk"], ref_pos)
     clips, dropped = [], []
     for path, gait, b in bvhs:
         if len(b.frames) // 2 < min_frames:
@@ -298,7 +300,8 @@ def load_cmu(folder: str | Path, select: str | Path, ref: BVH, ref_pos: np.ndarr
         # a few conversions are broken (pelvis far off the floor, feet never down): skip them
         con = contacts_of(pos, rt.ix)
         hip, flight = np.median(pos[:, 0, 1]), float((~con.any(1)).mean())
-        if not 0.8 < hip < 1.02 or flight > (0.15 if gait == "walk" else 0.7):
+        lo, hi, fl = {"walk": (0.8, 1.02, 0.15), "jump": (0.6, 1.1, 1.0), "crouch": (0.45, 1.02, 0.3)}.get(gait, (0.8, 1.02, 0.7))
+        if not lo < hip < hi or flight > fl:
             dropped.append((path, f"hip {hip:.2f} m, flight {flight:.2f}")); continue
         clips.append((f"CMU_{Path(path).stem}_{gait}.bvh", ref, pos))
     rt.dropped = dropped

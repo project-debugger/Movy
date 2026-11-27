@@ -13,6 +13,9 @@ data (training/cmudata.py):
   - CMU subject 69: walking and turning round, turning on the spot, walking backwards
   - CMU subjects 35, 127, 104: straight walks and runs, fast runs, starting and stopping
   - 100STYLE Neutral standing (ID) and walking sideways (SW): idling, side steps
+  - jumps (CMU 16: standing, high and forward jumps; 127: running jumps), tagged 'jump', and 100STYLE Crouched
+    (crouched standing, walking forwards, backwards, sideways and turning), tagged 'crouch': the runtime plays them on
+    the player's jump / while crouch is held
 Per frame: joint positions in the body's frame (root: the smoothed pelvis on the floor, facing: the smoothed hips and
 shoulders, as in train_human.py) in millimetres (int16), the root's motion to the next frame (mm, 1e-4 rad), and
 heel / ball contacts. The runtime mirrors everything left-right itself, so turns both ways come from one recording.
@@ -50,6 +53,8 @@ SELECTION = (
     + [(f"CMU_127_{i:02d}_run.bvh", 0, None) for i in r2(3, 20)]
     + [(f"CMU_104_{i:02d}_run.bvh", 0, None) for i in (6, 8, 9, 10, 53, 54, 56, 57)]
     + [("Neutral_ID.bvh", 0, 1500), ("Neutral_SW.bvh", 0, 900)]
+    + [("Crouched_ID.bvh", 0, None), ("Crouched_FW.bvh", 0, 1800), ("Crouched_TR1.bvh", 0, 2400), ("Crouched_BW.bvh", 0, 1200),
+       ("Crouched_SW.bvh", 0, 1200)]
 )
 
 
@@ -74,15 +79,19 @@ def main() -> int:
     ap.add_argument("--data", required=True, help="folder holding 100STYLE")
     ap.add_argument("--cmu", required=True, help="folder of the CMU BVH conversion")
     ap.add_argument("--cmu-select", default=str(Path(__file__).resolve().parent / "cmu_locomotion.tsv"))
+    ap.add_argument("--actions", default=str(Path(__file__).resolve().parent / "cmu_actions.tsv"), help="jumps and crouch-walks (tagged 'jump' / 'crouch')")
     ap.add_argument("--out", default="models/Movy-Moves.gguf")
     a = ap.parse_args()
     clips = load_styles(a.data, ["Neutral"], ["FW", "BW", "SW", "ID", "TR1", "TR2", "TR3"])
     names = clips[0][1].names; ix = {n: i for i, n in enumerate(names)}; P = len(names)
     cmu, rt = load_cmu(a.cmu, a.cmu_select, clips[0][1], np.concatenate([c[2] for c in clips]), loops=8.0)
-    pool = {c[0]: c[2] for c in clips + cmu}
-    sgn = th.facing_sign(clips + cmu, ix)
+    acts, _ = load_cmu(a.cmu, a.actions, clips[0][1], None, rt=rt)
+    crouch = load_styles(a.data, ["Crouched"], ["FW", "BW", "SW", "ID", "TR1"])
+    pool = {c[0]: c[2] for c in clips + crouch + cmu + acts}
+    selection = list(SELECTION) + [(c[0], 0, None) for c in acts]
+    sgn = th.facing_sign(clips + cmu, ix)  # (from the locomotion: jumps and crouches would only blur it)
     pose, root, cont, table, missing = [], [], [], [], []
-    for name, f0, f1 in SELECTION:
+    for name, f0, f1 in selection:
         if name not in pool:
             missing.append(name); continue
         pos = pool[name][f0:f1]
@@ -95,7 +104,8 @@ def main() -> int:
         d = np.diff(r, axis=0, append=r[-1:] + (r[-1:] - r[-2:-1]))
         dl = rot_inv(yaw[:, None], d[:, None, :])[:, 0]                         # root motion to the next frame, body frame
         dy = np.arctan2(np.sin(np.diff(yaw, append=2 * yaw[-1] - yaw[-2])), np.cos(np.diff(yaw, append=2 * yaw[-1] - yaw[-2])))
-        table.append([sum(len(p) for p in pose), F, name])
+        tag = "jump" if name.endswith("_jump.bvh") else "crouch" if name.startswith("Crouched_") else "loco"
+        table.append([sum(len(p) for p in pose), F, name, tag])
         pose.append(np.round(L.reshape(F, -1) * 1000).astype(np.int16))
         root.append(np.round(np.concatenate([dl * 1000, dy[:, None] * 1e4], 1)).astype(np.int16))
         cont.append(con.astype(np.int8))

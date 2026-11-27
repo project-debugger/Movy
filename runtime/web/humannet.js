@@ -7,11 +7,12 @@
 //
 //   const human = new NeuralHuman(THREE, scene, net, { model });  // net = new DogNet(meta, buffer) from models/Movy-Humans.gguf,
 //                                                                 // model = await loadHumanModel(THREE, fetchBuffer) (optional)
-//   human.update({ move: [x, z], gait: 'walk' | 'run' | 'sprint', face: null | [x, z] }, dt);
+//   human.update({ move: [x, z], gait: 'walk' | 'run' | 'sprint' | 'crouch', face: null | [x, z], action: null | 'jump' }, dt);
+// (jump: motion matching only; it is a one-shot, kept until the next step takes it)
 //   (face: keep looking that way while moving - strafing and walking backwards; null faces the travel direction)
 
 import { HumanRig } from './humanmesh.js';
-import { D as MM_D, decay } from './motionmatch.js';
+import { D as MM_D, decay, LOCO, JUMP, CROUCH } from './motionmatch.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -89,7 +90,7 @@ export class NeuralHuman {
   // ---------------------------------------------------------------- per frame
   update(cmd, dt) {
     if (!(dt > 0)) return;
-    this.cmd = cmd; this.acc += dt;
+    this.cmd = cmd; this.acc += dt; if (cmd.action && this.moves) this.act = cmd.action;
     const step = 1 / 60; let n = 0;
     while (this.acc >= step && n < 4) { this.prev2World = this.prevWorld; this.prevWorld = this.world; this.prevPos = this.pos.slice(); this.step(step); this.acc -= step; n++; }
     if (n === 4) this.acc = 0;
@@ -168,7 +169,9 @@ export class NeuralHuman {
   mmReset() {
     const M = this.moves, P = this.P, c0 = M.db.meta.clips[M.idleClip >= 0 ? M.idleClip : 0];
     this.mm = { f: c0[0] + 30, mir: 0, t: 1, off: new Float32Array(P * 3), offV: new Float32Array(P * 3), out: new Float32Array(P * 3), outV: new Float32Array(P * 3),
-      sim: { x: this.pos[0], z: this.pos[1], vx: 0, vz: 0, ax: 0, az: 0, yaw: this.yaw }, q: new Float32Array(MM_D), lastV: [0, 0], lastYaw: this.yaw, tmp: new Float32Array(P * 3), tmp2: new Float32Array(P * 3) };
+      sim: { x: this.pos[0], z: this.pos[1], vx: 0, vz: 0, ax: 0, az: 0, yaw: this.yaw }, q: new Float32Array(MM_D), lastV: [0, 0], lastYaw: this.yaw, tmp: new Float32Array(P * 3), tmp2: new Float32Array(P * 3),
+      hl: 0.1, lock: null, rv: [0, 0] };
+    this.act = null; this.canCrouch = M.tag.includes(CROUCH);
     M.pose(this.mm.f, 0, this.mm.out); this.pose = Float32Array.from(this.mm.out);
     const c = M.contacts(this.mm.f, 0); this.contacts = c.map(Number);
   }
@@ -184,13 +187,18 @@ export class NeuralHuman {
     const springV = (st, tv, hl, h) => { const om = 2 / hl, e = Math.exp(-om * h), jx = st.vx - tv[0], jz = st.vz - tv[1], j1x = st.ax + jx * om, j1z = st.az + jz * om;
       st.vx = e * (jx + j1x * h) + tv[0]; st.vz = e * (jz + j1z * h) + tv[1]; st.ax = e * (st.ax - j1x * om * h); st.az = e * (st.az - j1z * om * h); };
     const hl = des.moving ? 0.22 : 0.3, yawK = (h) => 1 - Math.exp(-h * 6);
-    springV(sim, des.v, hl, dt); sim.x += sim.vx * dt; sim.z += sim.vz * dt; sim.yaw += wrapA(des.yaw - sim.yaw) * yawK(dt);
-    // the simulation stays within 0.25 m of the character (it cannot run away while the character turns or stops)
-    { const dx = sim.x - this.pos[0], dz = sim.z - this.pos[1], d = Math.hypot(dx, dz), mx = 0.25 * this.scale; if (d > mx) { sim.x = this.pos[0] + dx / d * mx; sim.z = this.pos[1] + dz / d * mx; } }
-    // search
+    // crouch-walk while crouch is held (if the database has crouch-walks); a jump is a one-shot
+    const want = this.gait === 'crouch' && this.canCrouch ? CROUCH : LOCO, jump = this.act === 'jump' && mm.lock === null; this.act = null;
+    if (mm.lock === null) {
+      springV(sim, des.v, hl, dt); sim.x += sim.vx * dt; sim.z += sim.vz * dt; sim.yaw += wrapA(des.yaw - sim.yaw) * yawK(dt);
+      // the simulation stays within 0.25 m of the character (it cannot run away while the character turns or stops)
+      const dx = sim.x - this.pos[0], dz = sim.z - this.pos[1], d = Math.hypot(dx, dz), mx = 0.25 * this.scale; if (d > mx) { sim.x = this.pos[0] + dx / d * mx; sim.z = this.pos[1] + dz / d * mx; }
+    }
+    // search (not while a jump plays: it runs from its wind-up to shortly after landing as recorded, like a game's
+    // jump: no steering in the air)
     mm.t += dt;
     const sharp = Math.hypot(des.v[0] - mm.lastV[0], des.v[1] - mm.lastV[1]) > 0.4 * this.scale || Math.abs(wrapA(des.yaw - mm.lastYaw)) > 0.35;
-    if (mm.t >= 0.1 || mm.f >= M.clipEnd[mm.f] - 1 || sharp) {
+    if (jump || (mm.lock === null && (mm.t >= 0.1 || mm.f >= M.clipEnd[mm.f] - 1 || sharp))) {
       mm.t = 0; mm.lastV = des.v.slice(); mm.lastYaw = des.yaw;
       const q = mm.q; M.featureOf(Math.min(mm.f, M.F - 1), mm.mir, q);
       // the wanted path, from the simulation's predicted future, in the character's frame
@@ -200,15 +208,28 @@ export class NeuralHuman {
         const px = (st.x - this.pos[0]) / this.scale, pz = (st.z - this.pos[1]) / this.scale, d = st.yaw - this.yaw;
         q[15 + k * 2] = c * px - s * pz; q[16 + k * 2] = s * px + c * pz; q[21 + k * 2] = Math.sin(d); q[22 + k * 2] = Math.cos(d); k++;
       }
-      const [bf, bm, bc] = M.search(q, [mm.f, mm.mir]);
-      const same = false;
-      // only jump when the match is clearly better than playing on (every jump is a blend; most searches should keep
-      // the recording going), or when the recording is about to end
-      const cur = M.ok[mm.f] ? M.costOf(q, mm.f, mm.mir) : Infinity;
-      if (bf >= 0 && !same && (bc < cur * 0.85 - 0.05 || !M.ok[mm.f])) {
-        // inertialization: carry the old pose's offset from the new one, and its velocity, and let both decay
+      // a jump: the best-matching wind-up among the jump recordings (standing, forward and running jumps: the wanted
+      // path picks which); otherwise frames of the wanted kind
+      const [bf, bm, bc] = M.search(q, jump ? null : [mm.f, mm.mir], jump ? JUMP : want);
+      // only move when the match is clearly better than playing on (every move is a blend; most searches should keep
+      // the recording going), or when the recording is about to end or is of the wrong kind (crouched when standing up,
+      // and back; a jump's recording plays on after landing for as long as it suits)
+      const kind = M.tag[mm.f], fits = kind === want || (kind === JUMP && want === LOCO);
+      const cur = M.ok[mm.f] && fits && !jump ? M.costOf(q, mm.f, mm.mir) : Infinity;
+      if (bf >= 0 && (jump || bc < cur * 0.85 - 0.05 || cur === Infinity)) {
+        // inertialization: carry the old pose's offset from the new one, and its velocity, and let both decay (over
+        // ~0.1 s; 0.2 s crouching down or standing up: the hips move up to 12 cm)
         const nw = M.pose(bf, bm, mm.tmp), nx = M.pose(Math.min(bf + 1, M.clipEnd[bf]), bm, mm.tmp2);
         for (let i = 0; i < P * 3; i++) { mm.off[i] = mm.out[i] - nw[i]; mm.offV[i] = mm.outV[i] - (nx[i] - nw[i]) * 60; }
+        mm.hl = (M.tag[bf] === CROUCH) !== (kind === CROUCH) ? 0.2 : 0.1;
+        if (jump) {
+          // played through to 0.1 s after landing (then the matcher carries the landing on into a walk, a run or a
+          // stop as the player asks; the actors often stopped after landing); the body's speed blends into the
+          // recording's over ~0.1 s
+          mm.lock = Math.min(M.landOf[bf] + 6, M.clipEnd[bf]);
+          const [rx, rz] = M.rootDelta(bf, bm), c = Math.cos(this.yaw), s = Math.sin(this.yaw), S = this.scale * 60;
+          mm.rv = [this.rootVel[0] - (c * rx + s * rz) * S, this.rootVel[1] - (-s * rx + c * rz) * S];
+        }
         mm.f = bf; mm.mir = bm;
       }
     }
@@ -216,12 +237,19 @@ export class NeuralHuman {
     const [dx, dz, dy] = M.rootDelta(mm.f, mm.mir), c = Math.cos(this.yaw), s = Math.sin(this.yaw), S = this.scale;
     const ox = this.pos[0], oz = this.pos[1];
     this.pos[0] += (c * dx + s * dz) * S; this.pos[1] += (-s * dx + c * dz) * S; this.yaw = wrapA(this.yaw + dy);
-    // pulled toward the simulation (position half-life ~0.2 s, facing ~0.15 s)
-    const kp = 1 - Math.exp(-dt / 0.2), ky = 1 - Math.exp(-dt / 0.15);
-    this.pos[0] += (sim.x - this.pos[0]) * kp; this.pos[1] += (sim.z - this.pos[1]) * kp; this.yaw = wrapA(this.yaw + wrapA(sim.yaw - this.yaw) * ky);
+    if (mm.rv[0] || mm.rv[1]) { const k = Math.exp(-dt / 0.06); this.pos[0] += mm.rv[0] * dt; this.pos[1] += mm.rv[1] * dt; mm.rv[0] *= k; mm.rv[1] *= k; if (Math.hypot(mm.rv[0], mm.rv[1]) < 1e-3) mm.rv = [0, 0]; }
+    if (mm.lock !== null) {
+      // a jump: the recording alone moves the body; the simulation waits where the body is, moving with it
+      sim.vx = (this.pos[0] - ox) / dt; sim.vz = (this.pos[1] - oz) / dt; sim.ax = sim.az = 0; sim.x = this.pos[0]; sim.z = this.pos[1]; sim.yaw = this.yaw;
+      if (mm.f >= mm.lock) { mm.lock = null; mm.t = 1; }
+    } else {
+      // pulled toward the simulation (position half-life ~0.2 s, facing ~0.15 s)
+      const kp = 1 - Math.exp(-dt / 0.2), ky = 1 - Math.exp(-dt / 0.15);
+      this.pos[0] += (sim.x - this.pos[0]) * kp; this.pos[1] += (sim.z - this.pos[1]) * kp; this.yaw = wrapA(this.yaw + wrapA(sim.yaw - this.yaw) * ky);
+    }
     if (mm.f < M.clipEnd[mm.f]) mm.f++;
     const base = M.pose(mm.f, mm.mir, mm.tmp);
-    for (let i = 0; i < P * 3; i++) { const [x, v] = decay(mm.off[i], mm.offV[i], 0.1, dt); mm.off[i] = x; mm.offV[i] = v; }
+    for (let i = 0; i < P * 3; i++) { const [x, v] = decay(mm.off[i], mm.offV[i], mm.hl, dt); mm.off[i] = x; mm.offV[i] = v; }
     const out = new Float32Array(P * 3);
     for (let i = 0; i < P * 3; i++) out[i] = base[i] + mm.off[i];
     // the actor's bone lengths
@@ -234,7 +262,7 @@ export class NeuralHuman {
     this.contacts = M.contacts(mm.f, mm.mir).map(Number);
     for (let k = 0; k < 4; k++) this.cS[k] += (this.contacts[k] - this.cS[k]) * (1 - Math.exp(-dt / 0.03));
     this.rootVel = [(this.pos[0] - ox) / dt, (this.pos[1] - oz) / dt]; this.speed = Math.hypot(this.rootVel[0], this.rootVel[1]);
-    this.stillW += ((des.moving ? 0 : 1) - this.stillW) * (1 - Math.exp(-dt / 0.2));
+    this.stillW += ((des.moving || mm.lock !== null ? 0 : 1) - this.stillW) * (1 - Math.exp(-dt / 0.2));
     const w = this.toWorldPose();
     this.world = this.plantFeet(w, dt);
   }

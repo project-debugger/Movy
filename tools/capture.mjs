@@ -3,7 +3,8 @@
 //   node tools/capture.mjs --animal horse --keys KeyW,ShiftLeft --seconds 3 --every 4 --out /tmp/frames [--mp4 out.mp4]
 // --keys: held keys for the whole capture (WASD, ShiftLeft = gallop / run, KeyZ = walk); --warm: seconds simulated first.
 // --cam yaw,pitch,dist[,look height] sets the orbit camera; --w/--h the viewport.
-// --script "1.5=KeyA,ShiftLeft;3=" changes the held keys at those times (seconds after the warm-up).
+// --script "1.5=KeyA,ShiftLeft;3=" changes the held keys at those times (seconds after the warm-up); !Space presses a key
+// once (a one-shot: jump, ...) instead of holding it.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +43,7 @@ const step = async (n) => { await pg.evaluate(({ t0, n }) => { for (let i = 0; i
 await step(Math.round(warm * 60));
 const frames = [], script = (arg('script', '') || '').split(';').filter(Boolean).map((e) => { const [t, k] = e.split('='); return { t: +t, keys: (k || '').split(',').filter(Boolean), done: false }; });
 for (let i = 0; i < Math.round(seconds * 60); i += every) {
-  for (const e of script) if (!e.done && i / 60 >= e.t) { e.done = true; await pg.evaluate((k) => { window.MOVY.keys.clear(); for (const x of k) window.MOVY.keys.add(x); }, e.keys); }
+  for (const e of script) if (!e.done && i / 60 >= e.t) { e.done = true; await pg.evaluate((k) => { window.MOVY.keys.clear(); for (const x of k) if (x[0] === '!') dispatchEvent(new KeyboardEvent('keydown', { code: x.slice(1) })); else window.MOVY.keys.add(x); }, e.keys); }
   await step(every);
   const f = path.join(out, `f${String(frames.length).padStart(4, '0')}.png`); await pg.screenshot({ path: f }); frames.push(f);
 }

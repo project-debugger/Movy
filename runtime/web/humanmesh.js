@@ -85,7 +85,50 @@ export class HumanRig {
     const netHipY = (this.stand[ix.LeftHip * 3 + 1] + this.stand[ix.RightHip * 3 + 1]) / 2, mhHipY = (this.head.thigh_l.y + this.head.thigh_r.y) / 2;
     this.hipDrop = mhHipY - netHipY;
     this.shrug = 0.5; this.wrist = 0.3; // share of the network's collarbone turn and of its wrist bend that is used
+    this.buildMuscles();
     this.posture = { lean: 5, swing: 1.5, elbow: 10 }; // at walking pace: trunk lean (degrees), arm swing gain, extra elbow bend (degrees)
+  }
+  // Muscles that work: the biceps swells in its belly as the elbow bends (more with effort: running), the forearm's
+  // muscles tighten as the hand grips. Per vertex (skin and the t-shirt's sleeves alike, so a swelling arm moves its
+  // sleeve instead of poking through it): how much of each muscle lies under it, from the bind pose (where along the
+  // bone, and which side of it); a shader pushes the vertex out along its normal by that much of each muscle's
+  // contraction (uFlex: left biceps, left forearm, right biceps, right forearm), before skinning.
+  buildMuscles() {
+    const T = this.T, bell = (t, c, w) => Math.max(0, 1 - ((t - c) / w) ** 2);
+    const fwd = new T.Vector3(0, 0, 1), P = new T.Vector3(), N = new T.Vector3(), seg = new T.Vector3(), rel = new T.Vector3();
+    const boneIx = (m, n) => m.skeleton.bones.findIndex((b) => b.name === n);
+    this.flex = new T.Vector4(0, 0, 0, 0); this.muscleMats = []; // (a Vector4 starts at w = 1: a metre-thick right forearm)
+    for (const m of this.meshes) {
+      if (!m.isSkinnedMesh || !(m.name === 'body' || /casualsuit/.test(m.name))) continue;
+      const g = m.geometry, pos = g.attributes.position, nor = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = pos.count;
+      const attr = new Float32Array(n * 4); let any = 0;
+      const arms = ['l', 'r'].map((sd) => ({ ua: boneIx(m, `upperarm_${sd}`), fa: boneIx(m, `lowerarm_${sd}`), sd }));
+      for (let v = 0; v < n; v++) {
+        P.fromBufferAttribute(pos, v); N.fromBufferAttribute(nor, v);
+        arms.forEach(({ ua, fa, sd }, k) => {
+          let wu = 0, wf = 0; for (let c = 0; c < 4; c++) { const b = si.getComponent(v, c), w = sw.getComponent(v, c); if (b === ua) wu += w; if (b === fa) wf += w; }
+          if (wu > 0.3) { // biceps: the front of the upper arm, its belly ~60% of the way to the elbow
+            const h = this.head[`upperarm_${sd}`], tl = this.head[`lowerarm_${sd}`]; seg.subVectors(tl, h); const L = seg.length(); seg.multiplyScalar(1 / L);
+            const t = rel.subVectors(P, h).dot(seg) / L, front = Math.max(0, N.dot(fwd) - 0.1) / 0.9;
+            attr[v * 4 + k * 2] = wu * bell(t, 0.6, 0.3) * Math.pow(front, 1.3);
+          }
+          if (wf > 0.3) { // forearm flexors and brachioradialis: the upper third of the forearm, all round
+            const h = this.head[`lowerarm_${sd}`], tl = this.head[`hand_${sd}`]; seg.subVectors(tl, h); const L = seg.length(); seg.multiplyScalar(1 / L);
+            const t = rel.subVectors(P, h).dot(seg) / L; attr[v * 4 + k * 2 + 1] = wf * bell(t, 0.25, 0.25);
+          }
+          any += attr[v * 4 + k * 2] + attr[v * 4 + k * 2 + 1];
+        });
+      }
+      if (!any) continue;
+      g.setAttribute('aMuscle', new T.BufferAttribute(attr, 4));
+      const mat = m.material, flex = this.flex;
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uFlex = { value: flex };
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aMuscle;\nuniform vec4 uFlex;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += objectNormal * dot(aMuscle, uFlex);');
+      };
+      mat.customProgramCacheKey = () => 'human-muscle-1'; mat.needsUpdate = true; this.muscleMats.push(mat);
+    }
   }
   // segments of the network whose turning (relative to standing) turns a bone: [primary direction, secondary direction]
   relDefs() {
@@ -244,6 +287,17 @@ export class HumanRig {
       // the wrist stays mostly in line with the forearm: the recorded hand points are noisy (flopping hands)
       const fore = wr.clone().sub(el).normalize(), hand = we.clone().sub(wr).normalize();
       this.dir(`hand_${sd}`, fore.lerp(hand, this.wrist), elbowDir, qW[`hand_${sd}`]);
+    }
+    // muscles: biceps by elbow bend (a little more with effort), forearm by grip; eased so they swell and relax over
+    // ~0.1 s like real muscle rather than following every frame
+    if (this.muscleMats.length) {
+      const k = 1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.1), f = this.flex;
+      ['l', 'r'].forEach((sd, i) => {
+        const ua = t[0].copy(this.restDir[`upperarm_${sd}`]).applyQuaternion(qW[`upperarm_${sd}`]), fa = t[1].copy(this.restDir[`lowerarm_${sd}`]).applyQuaternion(qW[`lowerarm_${sd}`]);
+        const bendAng = ua.angleTo(fa), bic = smooth(0.25, 2.0, bendAng) * (0.75 + 0.25 * grip) * 0.012, fore = (0.25 + 0.75 * grip) * 0.004;
+        const cur = i ? [f.z, f.w] : [f.x, f.y], nb = cur[0] + (bic - cur[0]) * k, nf = cur[1] + (fore - cur[1]) * k;
+        if (i) { f.z = nb; f.w = nf; } else { f.x = nb; f.y = nf; }
+      });
     }
     // world -> local, parents first; fingers keep their relaxed curl
     for (const n of this.order) {

@@ -1,6 +1,7 @@
 Movy model weights (models/)
 
-There are two models, under two different licences, because they are trained on different motion capture.
+There are two models, under two different licences, because they are trained on different motion capture, and the
+human's motion database.
 
 ---------------------------------------------------------------------------------------------------
 models/Movy-Animals.gguf (animals): Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)
@@ -37,6 +38,14 @@ which its authors distribute under CC BY 4.0, and on walks, jogs and runs from t
 Database (http://mocap.cs.cmu.edu, "free for use in research and commercial projects"; the database was created
 with funding from NSF EIA-0196217). The human weights may be used commercially, with attribution: credit the
 dataset authors above (and this project) when you use or share them.
+
+---------------------------------------------------------------------------------------------------
+models/Movy-Moves.gguf (the human's motion-matching database): Creative Commons Attribution 4.0 (CC BY 4.0)
+
+Not weights but recorded motion itself: joint positions retargeted from 100STYLE (styles Neutral and Crouched; CC BY
+4.0, credited above) and from CMU subjects 16, 35, 69, 104 and 127 (walks, runs, starts and stops, jumps). Use it
+commercially with attribution to the dataset authors above (and this project); CMU asks that its data not be resold
+as a motion database in itself, so ship it inside a game or app, not as a data product.
 
 ---------------------------------------------------------------------------------------------------
 The source code in this repository (runtime/, training/, tools/, index.html) is licensed separately under the
