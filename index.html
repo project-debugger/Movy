@@ -60,6 +60,7 @@ import { readMovyNet } from './runtime/web/gguf.js';
 import { DogNet, NeuralAnimal } from './runtime/web/animalnet.js';
 import { NeuralHuman } from './runtime/web/humannet.js';
 import { loadHumanModel } from './runtime/web/humanmesh.js';
+import { MotionDB, readMovyMoves } from './runtime/web/motionmatch.js';
 import { ANIMAL_MODELS, loadAnimalModel } from './runtime/web/animalmesh.js';
 
 const $ = (s) => document.querySelector(s);
@@ -139,7 +140,7 @@ function command() {
 // ---- networks (one per kind of body, shared by every character of that kind) + characters
 const { meta, buffer } = readMovyNet(await fetchBuffer('models/Movy-Animals.gguf'));
 const net = new DogNet(meta, buffer);
-let humanNet = null;
+let humanNet = null, humanMoves = null;
 const loadHumanNet = async () => { if (!humanNet) { const h = readMovyNet(await fetchBuffer('models/Movy-Humans.gguf')); humanNet = new DogNet(h.meta, h.buffer); } return humanNet; };
 const sel = $('#species');
 sel.add(new Option('Human', 'human'));
@@ -154,7 +155,12 @@ async function setAnimal(key) {
   if (key === 'human') {
     let model = null;
     try { model = await loadHumanModel(THREE, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }
-    next = new NeuralHuman(THREE, scene, await loadHumanNet(), { model }); next.isHuman = true;
+    // real recorded motion (motion matching), unless ?human=net asks for the network's own poses
+    let moves = null;
+    if (new URLSearchParams(location.search).get('human') !== 'net') {
+      try { humanMoves ||= new MotionDB(readMovyMoves(await fetchBuffer('models/Movy-Moves.gguf'))); moves = humanMoves; } catch (e) { $('#err').textContent = `moves: ${e.message} (using the network)`; }
+    }
+    next = new NeuralHuman(THREE, scene, await loadHumanNet(), { model, moves }); next.isHuman = true;
   }
   else {
     let model = null;

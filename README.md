@@ -41,6 +41,8 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 |---|---|
 | `models/Movy-Animals.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
 | `models/Movy-Humans.gguf` | The human model: 0.52 M weights, same format, 0.55 MB |
+| `models/Movy-Moves.gguf` | The human's motion database for motion matching: 5.9 minutes of real recorded walking, turning, running, stopping, side and back steps and standing (CMU and 100STYLE motion capture, retargeted), 16-bit, 3.8 MB |
+| `runtime/web/motionmatch.js` | `MotionDB`: motion matching over that database (search features, mirrored copies, a 0.5 ms brute-force search, inertialized blends) |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run / sprint, runs that start off a planted foot, facing separate from travel for strafing, smooth stops, root motion kept honest by the planted feet, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and, without a character file, a clothed body built from shapes |
 | `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, hands rest in a relaxed curl and close as it runs |
@@ -86,6 +88,12 @@ any frame rate. To use your own rigged animal, add an entry to `ANIMAL_MODELS` i
 hip height, and the names of its pelvis, spine, neck, head, four leg chains and tail bones.
 
 ## How it works
+
+The human has two drivers. By default the demo moves it with **motion matching** (the way current AAA games move their
+characters): it plays real recorded motion from `models/Movy-Moves.gguf` and, ten times a second, jumps to the recorded
+frame whose feet, hips and next second of travel best fit where the player wants to go, blending each jump away over
+~0.1 s. What you see is real human motion, never an average of it. The neural network (below) is the small, file-light
+alternative (`?human=net` in the demo) and the animals' only driver.
 
 Both networks are **mode-adaptive neural networks** (after Zhang, Starke, Komura and Saito, *Mode-Adaptive Neural
 Networks for Quadruped Motion Control*, SIGGRAPH 2018), trained from scratch in this project: the animal one on the
@@ -140,6 +148,30 @@ current pose + joint velocities ──────────────┘   
   finishes its step and sits. Before (mirrored dog legs) and now:
 
   ![The rabbit before (dog legs) and now (hop-walk and half-bound)](docs/images/rabbit_before_after.jpg)
+
+### Motion matching (the human)
+
+- **Database** (`training/build_motion_db.py`): CMU subject 16 (walks, veers, 90-degree turns, slow stops; runs with
+  veers, turns and sudden stops), 69 (walking and turning round, turning on the spot, walking backwards), 35, 104 and
+  127 (straight walks and runs, fast runs, starts and stops), three steady runs looped into 8 s runs, and 100STYLE's
+  standing and side-stepping: 21,139 frames at 60 fps, every one also used mirrored, so a turn recorded one way serves
+  both. Positions in the body's frame in millimetres (int16), root motion per frame, heel and ball contacts.
+- **Search** (`runtime/web/motionmatch.js`): 27 features per frame (feet positions and velocities, hip velocity, the
+  root's position and facing a third, two thirds and one second ahead), each group normalised and weighted; a brute
+  force pass over all 42,278 frames takes 0.5 ms. It runs ten times a second, at once when the input changes sharply,
+  and when a recording runs out; it jumps only when the new match is clearly better than playing on, and never to the
+  frames just behind or ahead of the one playing (jumping back a few frames again and again made a recording loop on the
+  spot). It jumps ~2 times a second.
+- **Blends**: inertialization: at a jump the old pose's offset from the new one and its velocity decay on a critically
+  damped spring (half-life 0.1 s), so nothing pops and nothing cross-fades into mush.
+- **Steering**: the player's input drives a "simulation" point on a velocity spring; the character's root moves exactly
+  as the recording moves, pulled toward the simulation (half-life 0.2 s, facing 0.15 s), which stays within 25 cm of
+  it. Side and back steps go at the recorded side-steppers' pace (~0.6 m/s).
+- **Measured** (`tools/bench_human.html` / `bench_human_rig.html` with `&moves=1`): walks at 1.39 m/s, runs at 3.30,
+  sprints at 4.18 (asked 1.4 / 3.3 / 4.2), both feet off the ground 56-63% of a run, side and back steps within 3-4
+  degrees of the asked direction, turns 90 degrees in 0.45 s, stops in 0.75 s; frame-to-frame joint jitter on the
+  character 0.77 degrees walking and 1.03 running, the same as the recordings played straight through it (0.78, 1.29);
+  0.1 ms a frame plus the search.
 
 ### What keeps the motion smooth
 

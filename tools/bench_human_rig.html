@@ -23,7 +23,10 @@ const fetchBuffer = async (p) => (await fetch(p)).arrayBuffer();
 try {
   const buf = await (await fetch(modelUrl.startsWith('/') ? modelUrl : '../' + modelUrl)).arrayBuffer(), { meta, buffer } = readMovyNet(buf);
   const net = new DogNet(meta, buffer), scene = new THREE.Scene();
-  const h = new NeuralHuman(THREE, scene, net, { model: await loadHumanModel(THREE, fetchBuffer, '../assets/models/human.glb') });
+  // ?moves=1: the motion-matched human (models/Movy-Moves.gguf) instead of the network
+  let moves = null;
+  if (q.get('moves')) { const { MotionDB, readMovyMoves } = await import(`${rt}/motionmatch.js`); moves = new MotionDB(readMovyMoves(await (await fetch('../models/Movy-Moves.gguf')).arrayBuffer())); }
+  const h = new NeuralHuman(THREE, scene, net, { model: await loadHumanModel(THREE, fetchBuffer, '../assets/models/human.glb'), moves });
   const rig = h.rig, BONES = ['pelvis', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l', 'thigh_l', 'calf_l', 'foot_l', 'ball_l'];
   const v = new THREE.Vector3(), fq = new THREE.Quaternion();
   const record = () => { rig.scene.updateMatrixWorld(true); const r = { q: {}, p: rig.b.pelvis.getWorldPosition(new THREE.Vector3()) };

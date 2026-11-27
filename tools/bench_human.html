@@ -17,7 +17,10 @@ const { DogNet } = await import(`${rt}/animalnet.js`);
 const { NeuralHuman } = await import(`${rt}/humannet.js`);
 try {
   const buf = await (await fetch(modelUrl.startsWith('/') ? modelUrl : '../' + modelUrl)).arrayBuffer(), { meta, buffer } = readMovyNet(buf);
-  const net = new DogNet(meta, buffer), scene = new THREE.Scene(), h = new NeuralHuman(THREE, scene, net);
+  // ?moves=1: the motion-matched human (models/Movy-Moves.gguf) instead of the network
+  let moves = null;
+  if (q.get('moves')) { const { MotionDB, readMovyMoves } = await import(`${rt}/motionmatch.js`); moves = new MotionDB(readMovyMoves(await (await fetch('../models/Movy-Moves.gguf')).arrayBuffer())); }
+  const net = new DogNet(meta, buffer), scene = new THREE.Scene(), h = new NeuralHuman(THREE, scene, net, { moves });
   let seed = 7; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   const ix = h.ix, feet = [ix.LeftAnkle, ix.LeftToe, ix.RightAnkle, ix.RightToe], P = h.P;
   const costs = [], jerkAll = [], stepJ = [];

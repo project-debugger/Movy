@@ -120,10 +120,15 @@ export class HumanRig {
   // world rotation of a limb bone pointing along p, bend reference s (rest: thigh / calf forward, arm bones backward)
   dir(bone, p, s, out) { return this.frameQ([p, s], out).multiply(this.restQ[bone]); }
   // direction a joint bends toward (b's offset from the a-c line), falling back to `fb` while nearly straight
-  bend(a, b, c, fb, out) {
+  // (a joint bent the wrong way - a knee locked slightly backward at heel strike, as real walkers do - counts as straight:
+  // read as a bend, it swivelled the whole leg round, 27 degrees of frame-to-frame thigh shake)
+  // lo / hi: how far off the a-c line (fraction of its length) b must be before its own direction counts
+  bend(a, b, c, fb, out, lo = 0.01, hi = 0.035) {
     const d = this.tmp[8].subVectors(c, a), m = out.subVectors(b, a); const dl = d.lengthSq() || 1e-9;
-    m.addScaledVector(d, -m.dot(d) / dl); const k = smooth(0.01, 0.035, m.length() / Math.sqrt(dl));
-    m.normalize().multiplyScalar(k); const f = fb.clone().addScaledVector(d, -fb.dot(d) / dl).normalize().multiplyScalar(1 - k);
+    m.addScaledVector(d, -m.dot(d) / dl); const ml = m.length();
+    const f = fb.clone().addScaledVector(d, -fb.dot(d) / dl).normalize();
+    const align = ml > 1e-9 ? m.dot(f) / ml : 0, k = smooth(lo, hi, ml / Math.sqrt(dl)) * smooth(-0.1, 0.4, align);
+    m.normalize().multiplyScalar(k); f.multiplyScalar(1 - k);
     return out.copy(m).add(f).normalize();
   }
   // W: world positions [P*3] (after foot planting); look: { yaw, pitch } head glance (radians); grip 0 (relaxed) - 1 (running)
@@ -179,7 +184,14 @@ export class HumanRig {
       const hip = t[4].copy(this.off[`thigh_${sd}`]).applyQuaternion(qW.pelvis).add(pelvisPos);
       const ankleGoal = G(`${S}Toe`).add(t[5].copy(fc.ankle).applyQuaternion(qW[`foot_${sd}`]));
       const l1 = this.L[`thigh_${sd}`], l2 = this.L[`calf_${sd}`];
-      const kneeDir = this.bend(G(`${S}Hip`), G(`${S}Knee`), G(`${S}Ankle`), chestFwd, t[6]);
+      // the knee faces where the foot points (and the hips face) while the leg is nearly straight; a clear bend (over ~3%
+      // of the leg's length off straight) turns it toward that bend. A straight leg's knee was a few millimetres off the
+      // hip-ankle line in whatever direction the foot solver left it, and the thigh flipped round to follow (up to 90
+      // degrees in a frame)
+      // (only a foot pointing forward counts: kicked up behind at push-off it points back)
+      const toe = G(`${S}Toe`).sub(G(`${S}Ankle`)); toe.y = 0; toe.normalize();
+      const kneeFb = toe.multiplyScalar(Math.max(0, toe.dot(chestFwd))).add(chestFwd).normalize();
+      const kneeDir = this.bend(G(`${S}Hip`), G(`${S}Knee`), G(`${S}Ankle`), kneeFb, t[6], 0.03, 0.07);
       const d = ankleGoal.clone().sub(hip); let dist = d.length(); d.multiplyScalar(1 / (dist || 1));
       dist = Math.min(Math.max(dist, Math.abs(l1 - l2) + 1e-4), l1 + l2 - 1e-4);
       const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));

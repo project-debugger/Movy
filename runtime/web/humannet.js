@@ -11,6 +11,7 @@
 //   (face: keep looking that way while moving - strafing and walking backwards; null faces the travel direction)
 
 import { HumanRig } from './humanmesh.js';
+import { D as MM_D, decay } from './motionmatch.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -48,7 +49,14 @@ export class NeuralHuman {
     this.scale = opts.scale || 1; this.size = 1.0 * this.scale; // hip height: frames the camera like the animals
     this.root = new THREE.Group(); scene.add(this.root);
     this.style = opts.style || {};
+    // motion matching (opts.moves, a MotionDB): real recorded motion instead of the network's poses
+    if (opts.moves) {
+      this.moves = opts.moves; this.runFrom = 0; this.footRoot = 0; this.straight = 0;
+      this.speeds = { crouch: 0.9, walk: 1.4, run: 3.3, sprint: 4.2, ...opts.speeds };
+    }
     if (opts.model) this.rig = new HumanRig(THREE, opts.model, this.root, this.ix, m.start_pose);
+    // real recorded motion needs none of the posture help the network's stiff walk gets (lean, wider arm swing, bent elbows)
+    if (this.moves && this.rig) this.rig.posture = { lean: 0, swing: 1, elbow: 0 };
     else this.buildBody();
     this.reset(0, 0, 0);
   }
@@ -64,6 +72,7 @@ export class NeuralHuman {
     this.future = m.future.map(() => ({ x, z, dx: Math.sin(yaw), dz: Math.cos(yaw), vx: 0, vz: 0 }));
     this.contacts = [1, 1, 1, 1]; this.cS = [1, 1, 1, 1]; this.runIn = 0; this.speedAvg = 0; this.footCorr = [0, 0]; this.acc = 0; this.clock = 0; this.speed = 0; this.ground = 0; this.stillW = 1;
     this.locks = [0, 1].map(() => ({ on: false, a: [0, 0], t: [0, 0], off: [0, 0], gx: 0, gz: 0, re: null }));
+    if (this.moves) this.mmReset();
     this.world = this.toWorldPose(); this.plantFeet(this.world, 1 / 60);
     this.prevWorld = this.world; this.prev2World = this.world; this.Wi = new Float32Array(P * 3);
     this.X = new Float32Array(this.net.nx); this.G = new Float32Array(this.net.ng);
@@ -141,9 +150,12 @@ export class NeuralHuman {
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1])), g = this.gait || c.gait;
     const face = c.face && Math.hypot(c.face[0], c.face[1]) > 1e-3 ? Math.atan2(c.face[0], c.face[1]) : null;
     if (mag < 0.05) return { v: [0, 0], yaw: face ?? this.faceYaw, moving: false };
-    const sp = g === 'walk' || g === 'crouch' ? Math.max(this.speeds.crouch, (this.speeds[g] ?? this.speeds.walk) * Math.max(0.7, mag))
+    let sp = g === 'walk' || g === 'crouch' ? Math.max(this.speeds.crouch, (this.speeds[g] ?? this.speeds.walk) * Math.max(0.7, mag))
       : (this.speeds[g] ?? this.speeds.walk) * (mag > 0.6 ? 1 : 0.6);
     let dir = Math.atan2(c.move[0], c.move[1]);
+    // motion matching: side and back steps go at the recorded side-steppers' pace (~0.6 m/s); asked for more, the body
+    // was dragged faster than its feet stepped
+    if (this.moves && face !== null) { const off = Math.abs(wrapA(dir - face)), k = clamp((off - 0.5) / 0.7, 0, 1); sp = lerp(sp, Math.min(sp, 0.65 * this.scale), k); }
     // running, the path's direction turns at a limited rate (runTurn rad/s: at 3.5 m/s a curve of ~1.2 m radius), as a
     // runner curves through a turn; asked to turn on the spot at speed the network loses its run
     if ((g === 'run' || g === 'sprint') && this.runTurn && !face) {
@@ -152,7 +164,82 @@ export class NeuralHuman {
     } else this.runDir = undefined;
     return { v: [Math.sin(dir) * sp, Math.cos(dir) * sp], yaw: face ?? dir, moving: true };
   }
+  // ---------------------------------------------------------------- motion matching
+  mmReset() {
+    const M = this.moves, P = this.P, c0 = M.db.meta.clips[M.idleClip >= 0 ? M.idleClip : 0];
+    this.mm = { f: c0[0] + 30, mir: 0, t: 1, off: new Float32Array(P * 3), offV: new Float32Array(P * 3), out: new Float32Array(P * 3), outV: new Float32Array(P * 3),
+      sim: { x: this.pos[0], z: this.pos[1], vx: 0, vz: 0, ax: 0, az: 0, yaw: this.yaw }, q: new Float32Array(MM_D), lastV: [0, 0], lastYaw: this.yaw, tmp: new Float32Array(P * 3), tmp2: new Float32Array(P * 3) };
+    M.pose(this.mm.f, 0, this.mm.out); this.pose = Float32Array.from(this.mm.out);
+    const c = M.contacts(this.mm.f, 0); this.contacts = c.map(Number);
+  }
+  // one 60 Hz step of motion matching: the player's path is a "simulation" point on a spring toward the wanted velocity
+  // and facing; the character plays its recording, jumps to a better-matching frame when one is found (search 10 times
+  // a second, and at once when the input changes sharply), and is pulled gently toward the simulation so it answers
+  // the stick without drifting from it.
+  mmStep(dt) {
+    const M = this.moves, mm = this.mm, P = this.P, sim = mm.sim;
+    this.clock += dt; this.gait = this.gaitNow(dt);
+    const des = this.desired(); this.faceYaw = des.yaw;
+    // simulation: critically damped velocity spring, facing turning toward the wanted facing
+    const springV = (st, tv, hl, h) => { const om = 2 / hl, e = Math.exp(-om * h), jx = st.vx - tv[0], jz = st.vz - tv[1], j1x = st.ax + jx * om, j1z = st.az + jz * om;
+      st.vx = e * (jx + j1x * h) + tv[0]; st.vz = e * (jz + j1z * h) + tv[1]; st.ax = e * (st.ax - j1x * om * h); st.az = e * (st.az - j1z * om * h); };
+    const hl = des.moving ? 0.22 : 0.3, yawK = (h) => 1 - Math.exp(-h * 6);
+    springV(sim, des.v, hl, dt); sim.x += sim.vx * dt; sim.z += sim.vz * dt; sim.yaw += wrapA(des.yaw - sim.yaw) * yawK(dt);
+    // the simulation stays within 0.25 m of the character (it cannot run away while the character turns or stops)
+    { const dx = sim.x - this.pos[0], dz = sim.z - this.pos[1], d = Math.hypot(dx, dz), mx = 0.25 * this.scale; if (d > mx) { sim.x = this.pos[0] + dx / d * mx; sim.z = this.pos[1] + dz / d * mx; } }
+    // search
+    mm.t += dt;
+    const sharp = Math.hypot(des.v[0] - mm.lastV[0], des.v[1] - mm.lastV[1]) > 0.4 * this.scale || Math.abs(wrapA(des.yaw - mm.lastYaw)) > 0.35;
+    if (mm.t >= 0.1 || mm.f >= M.clipEnd[mm.f] - 1 || sharp) {
+      mm.t = 0; mm.lastV = des.v.slice(); mm.lastYaw = des.yaw;
+      const q = mm.q; M.featureOf(Math.min(mm.f, M.F - 1), mm.mir, q);
+      // the wanted path, from the simulation's predicted future, in the character's frame
+      const c = Math.cos(this.yaw), s = Math.sin(this.yaw), st = { ...sim }; let k = 0, h = 0;
+      for (const H of [20, 40, 60]) {
+        for (; h < H; h++) { springV(st, des.v, hl, 1 / 60); st.x += st.vx / 60; st.z += st.vz / 60; st.yaw += wrapA(des.yaw - st.yaw) * yawK(1 / 60); }
+        const px = (st.x - this.pos[0]) / this.scale, pz = (st.z - this.pos[1]) / this.scale, d = st.yaw - this.yaw;
+        q[15 + k * 2] = c * px - s * pz; q[16 + k * 2] = s * px + c * pz; q[21 + k * 2] = Math.sin(d); q[22 + k * 2] = Math.cos(d); k++;
+      }
+      const [bf, bm, bc] = M.search(q, [mm.f, mm.mir]);
+      const same = false;
+      // only jump when the match is clearly better than playing on (every jump is a blend; most searches should keep
+      // the recording going), or when the recording is about to end
+      const cur = M.ok[mm.f] ? M.costOf(q, mm.f, mm.mir) : Infinity;
+      if (bf >= 0 && !same && (bc < cur * 0.85 - 0.05 || !M.ok[mm.f])) {
+        // inertialization: carry the old pose's offset from the new one, and its velocity, and let both decay
+        const nw = M.pose(bf, bm, mm.tmp), nx = M.pose(Math.min(bf + 1, M.clipEnd[bf]), bm, mm.tmp2);
+        for (let i = 0; i < P * 3; i++) { mm.off[i] = mm.out[i] - nw[i]; mm.offV[i] = mm.outV[i] - (nx[i] - nw[i]) * 60; }
+        mm.f = bf; mm.mir = bm;
+      }
+    }
+    // play on
+    const [dx, dz, dy] = M.rootDelta(mm.f, mm.mir), c = Math.cos(this.yaw), s = Math.sin(this.yaw), S = this.scale;
+    const ox = this.pos[0], oz = this.pos[1];
+    this.pos[0] += (c * dx + s * dz) * S; this.pos[1] += (-s * dx + c * dz) * S; this.yaw = wrapA(this.yaw + dy);
+    // pulled toward the simulation (position half-life ~0.2 s, facing ~0.15 s)
+    const kp = 1 - Math.exp(-dt / 0.2), ky = 1 - Math.exp(-dt / 0.15);
+    this.pos[0] += (sim.x - this.pos[0]) * kp; this.pos[1] += (sim.z - this.pos[1]) * kp; this.yaw = wrapA(this.yaw + wrapA(sim.yaw - this.yaw) * ky);
+    if (mm.f < M.clipEnd[mm.f]) mm.f++;
+    const base = M.pose(mm.f, mm.mir, mm.tmp);
+    for (let i = 0; i < P * 3; i++) { const [x, v] = decay(mm.off[i], mm.offV[i], 0.1, dt); mm.off[i] = x; mm.offV[i] = v; }
+    const out = new Float32Array(P * 3);
+    for (let i = 0; i < P * 3; i++) out[i] = base[i] + mm.off[i];
+    // the actor's bone lengths
+    for (let j = 1; j < P; j++) {
+      const p = this.parents[j], L = this.rest[j], ax = out[j * 3] - out[p * 3], ay = out[j * 3 + 1] - out[p * 3 + 1], az = out[j * 3 + 2] - out[p * 3 + 2], d = Math.hypot(ax, ay, az);
+      if (d > 1e-6) { out[j * 3] = out[p * 3] + ax / d * L; out[j * 3 + 1] = out[p * 3 + 1] + ay / d * L; out[j * 3 + 2] = out[p * 3 + 2] + az / d * L; }
+    }
+    for (let i = 0; i < P * 3; i++) mm.outV[i] = (out[i] - mm.out[i]) / dt;
+    mm.out = out; this.pose = out;
+    this.contacts = M.contacts(mm.f, mm.mir).map(Number);
+    for (let k = 0; k < 4; k++) this.cS[k] += (this.contacts[k] - this.cS[k]) * (1 - Math.exp(-dt / 0.03));
+    this.rootVel = [(this.pos[0] - ox) / dt, (this.pos[1] - oz) / dt]; this.speed = Math.hypot(this.rootVel[0], this.rootVel[1]);
+    this.stillW += ((des.moving ? 0 : 1) - this.stillW) * (1 - Math.exp(-dt / 0.2));
+    const w = this.toWorldPose();
+    this.world = this.plantFeet(w, dt);
+  }
   step(dt) {
+    if (this.moves) { this.mmStep(dt); return; }
     const net = this.net, m = net.meta, P = this.P, offs = m.offsets, fut = m.future, R = HUMAN_RESPONSE;
     this.clock += dt; this.dtStep = dt;
     this.gait = this.gaitNow(dt);
