@@ -55,13 +55,14 @@ export const ANIMAL_MODELS = {
     },
   },
   fox: {
-    name: 'Fox', file: 'fox.glb', hips: 0.36, style: { cadence: 1.08, tail: { hz: [5, 2], damping: 0.45 } },
+    name: 'Fox', file: 'fox.glb', hips: 0.36, style: { cadence: 1.08, scapula: 0.6, tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Fox', author: 'alexanders823', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/4e37c303f8a241aaa2511bd9f3019273' },
     rig: {
       root: 'Fox__01', pelvis: 'Fox_ Pelvis_02', spine: ['Fox_ Spine_011', 'Fox_ Spine1_012'],
       neck: ['Fox_ Neck_013', 'Fox_ Neck1_014', 'Fox_ Neck2_015'], head: 'Fox_ Head_016', nose: null,
-      front: { L: [[null, 'Fox_ L UpperArm_00', 'Fox_ L Forearm_019', 'Fox_ L Hand_020'], 'Fox_ L Finger0_end_034'],
-        R: [[null, 'Fox_ R UpperArm_023', 'Fox_ R Forearm_024', 'Fox_ R Hand_025'], 'Fox_ R Finger0_end_036'] },
+      // (the fox has shoulder blades - Clavicle bones - left unmapped before: its front legs swung from a frozen shoulder)
+      front: { L: [['Fox_ L Clavicle_018', 'Fox_ L UpperArm_00', 'Fox_ L Forearm_019', 'Fox_ L Hand_020'], 'Fox_ L Finger0_end_034'],
+        R: [['Fox_ R Clavicle_022', 'Fox_ R UpperArm_023', 'Fox_ R Forearm_024', 'Fox_ R Hand_025'], 'Fox_ R Finger0_end_036'] },
       hind: { L: [['Fox_ L Thigh_03', 'Fox_ L Calf_04', 'Fox_ L HorseLink_05'], 'Fox_ L Foot_end_033'],
         R: [['Fox_ R Thigh_07', 'Fox_ R Calf_08', 'Fox_ R HorseLink_09'], 'Fox_ R Foot_end_035'] },
       tail: ['Fox_ Tail_027', 'Fox_ Tail1_028', 'Fox_ Tail2_029', 'Fox_ Tail3_030', 'Fox_ Tail4_031', 'Fox_ Tail5_032'],
@@ -376,7 +377,7 @@ export class AnimalModel {
       const end = e || l.bones[l.bones.length - 2]; let t = l.tip[0];
       while (t && t.parent && t.parent !== end) t = t.parent;
       if (t && t.parent === end && t !== l.tip[0]) {
-        l.toe = t; l.toeP0 = P(t); l.toeQ0 = t.getWorldQuaternion(new T.Quaternion());
+        l.toe = t; l.toeP0 = P(t); l.toeQ0 = t.getWorldQuaternion(new T.Quaternion()); l.toeL0 = t.quaternion.clone();
         const d = l.tip0.clone().sub(l.toeP0).normalize(); l.toeElev0 = Math.asin(Math.max(-1, Math.min(1, d.y)));
       }
     }
@@ -530,6 +531,9 @@ export class AnimalModel {
       const plantY = this.netPlantY[li] ?? tipT.y;
       tipT.y += l.sole - plantY + w * (plantY - tipT.y) + this.soleCorr[li]; // planted: sole on the ground; lifted: the network's lift
       let target = tipT, Qpaw = null;
+      // the toe starts each frame at its rest angle on the paw, as the paw's aim below assumes (left where the last
+      // frame turned it, the fox's long hind toes put the planted toe tip 6-8 cm off its spot: the paws slid)
+      if (l.toe) l.toe.quaternion.copy(l.toeL0);
       if (e) {
         const metaDir = tipT.clone().sub(wristN).normalize(), stiff = this.cfg.style?.metaStiff || 0;
         if (stiff > 0) { const down = new T.Vector3(0, -1, 0).applyQuaternion(kind === 'front' ? Rc : Rp); metaDir.lerp(down, stiff).normalize(); } // standing cannon: along the body's down axis
@@ -557,7 +561,20 @@ export class AnimalModel {
         const h = new T.Vector3(cur.x, 0, cur.z); if (h.lengthSq() < 1e-6) continue; h.normalize();
         const want = h.multiplyScalar(Math.cos(l.toeElev0)).add(new T.Vector3(0, Math.sin(l.toeElev0), 0));
         const dir = cur.clone().lerp(want, w).normalize();
-        this.setWorldQ(t, new T.Quaternion().setFromUnitVectors(cur, dir).multiply(tq)); void tp;
+        const tq2 = new T.Quaternion().setFromUnitVectors(cur, dir).multiply(tq); this.setWorldQ(t, tq2); void tp;
+        // turned about its base, the toe swung its tip off the planted spot: planted paws slid (fox 0.75 against its
+        // network's 0.55 body lengths a second, dog 0.54 / 0.51). The leg is aimed once more so the tip lands where it
+        // was meant to, the paw and toe keeping their world rotations (fox 0.57)
+        const tipW = () => l.tip.reduce((acc, o) => { o.updateWorldMatrix(true, false); return acc.add(this.wp(o, new T.Vector3())); }, new T.Vector3()).multiplyScalar(1 / l.tip.length);
+        const t0 = tipW(); this.setWorldQ(t, tq); const tipBefore = tipW(); this.setWorldQ(t, tq2);
+        const off = t0.sub(tipBefore); // how far the toe's turn moved the tip
+        if (off.lengthSq() > 1e-10) {
+          const A2 = this.wp(u, new T.Vector3()), K2 = this.wp(m, new T.Vector3()), C2 = e ? this.wp(e, new T.Vector3()) : this.tipNow(l, m);
+          this.twoBone(u, m, A2, K2, C2, target.clone().sub(off));
+          for (const x of [u, m]) x.updateWorldMatrix(false, false);
+          if (Qpaw) this.setWorldQ(e, Qpaw);
+          t.updateWorldMatrix(false, false); this.setWorldQ(t, tq2);
+        }
       }
     }
     this.applyFollowers();

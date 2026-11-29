@@ -4,7 +4,7 @@ Movy's human runs on a small portable C library, `runtime/c/movy.c`. It is one f
 
 The library reads `models/Movy-Moves.gguf`, which holds 124 real motion-capture recordings: walking, jogging, running, sprinting, side-stepping, backing up, crouch-walking and jumping. It steers your character through those recordings by motion matching, the technique current AAA games use for locomotion. It also keeps the feet planted with leg IK.
 
-Every frame, the library gives you the world position and rotation of each of the character's 28 joints, ready to drive your own skeleton. It runs exactly the same controller as the web demo: the C and JavaScript runtimes agree to 0.001 mm on every joint, every frame, at 45, 60 and 144 fps (`tools/parity.cjs`).
+Every frame, the library gives you the world position and rotation of each of the character's 28 joints, ready to drive your own skeleton. It runs exactly the same controller as the web demo: the C and JavaScript runtimes agree to 0.001 mm on every joint, every frame, at 45, 60 and 144 fps, with or without a movement style (`node tools/parity.cjs [fps] [Style]`).
 
 Bindings for each language are in `runtime/bindings/<language>/`:
 
@@ -32,12 +32,13 @@ Bindings for each language are in `runtime/bindings/<language>/`:
 
 ✅ means the example ran here and its checks passed (they print identical numbers in every language). ✍️ means the binding is written to the same tested C API but was not compiled here.
 
-Any other language with a C foreign-function interface works the same way: Haskell, OCaml, Odin, D, Perl, R, Fortran, Ada, V, Crystal, Common Lisp. Declare the 24 functions in `movy.h` and call them.
+Any other language with a C foreign-function interface works the same way: Haskell, OCaml, Odin, D, Perl, R, Fortran, Ada, V, Crystal, Common Lisp. Declare the functions in `movy.h` (32 of them) and call them.
 
 ## The C API in one page
 
 ```c
 movy_db *db = movy_db_load("models/Movy-Moves.gguf");     // once; ~45 ms (builds the search index)
+movy_db_add_style(db, "models/styles/Zombie.gguf");        // optional: movement styles (see below)
 movy_char *c = movy_char_new(db, x, z, yaw);              // one per character (many can share one db)
 movy_char_set_option(c, MOVY_OPT_AXES, MOVY_AXES_UNITY);  // optional: Unity / Unreal conventions
 movy_char_teleport(c, x, z, yaw);
@@ -55,6 +56,7 @@ movy_char_rotations(c, rot);     // world rotations, 28 x (x, y, z, w)
 movy_char_root(c, root);         // x, z on the ground, facing yaw
 movy_char_contacts(c, feet);     // left heel, left ball, right heel, right ball (0..1)
 movy_char_speed(c); movy_char_state(c);   // m/s; MOVING / JUMPING / CROUCHED
+movy_char_set_style(c, 1);                // a style added above (0: the base motion)
 ```
 
 The 28 joints, in order, are:
@@ -85,6 +87,25 @@ Each joint's parent is given by `movy_joint_parent`, and you can look a joint up
 | `MOVY_OPT_CROUCH_DROP` / `CROUCH_LEAN` | 0.18 m / 25° | How deep the crouch goes. |
 | `MOVY_OPT_STYLE` | on | The demo's finish: trunk lean, wider arm swing, the spine leaning into speed changes and turns. 0 gives the raw recording. |
 | `MOVY_OPT_FOOT_LOCK` | on | Planted feet hold still (two-bone leg IK). |
+
+## Movement styles
+
+`models/styles/` holds 100 movement styles from 100STYLE, from Aeroplane, Akimbo and Angry to Zombie. Each is one file of 140–260 kB, 19 MB for all of them, and `models/styles/index.json` lists them with a description of each.
+
+Every style has its own recorded idle, forward / backward / sideways walk and run, and turns, starts and stops (about two minutes of motion). Add the ones you need to the database and set one on a character:
+
+```c
+int zombie = movy_db_add_style(db, "models/styles/Zombie.gguf");   // -> style index (>= 1); ~0.1 s
+movy_char_set_style(hero, zombie);                                 // 0: back to the base motion
+```
+
+A character in a style stands, walks and runs only in that style's recorded frames, at the style's own paces. For example, Old walks at 0.22 m/s and Angry at 1.7 m/s. Jog, run and sprint all use the style's one recorded run. Jumps and crouching still come from the base motion.
+
+The finishing touches tuned for the base walk are off for a style, so it plays as recorded: Aeroplane's arms stay out like wings. Those touches are the wider arm swing, the trunk lean, the hip tone and the straightened wrists.
+
+Add styles before characters update on other threads, because adding one changes the database. Every binding has the same two calls (`add_style` / `AddStyle` / `addStyle`, `set_style` / `Style` / `setStyle`). The Unity, Unreal and Godot components take a style name.
+
+Styles are stored at 30 frames a second and rebuilt to 60 on load, with an error of 0.1 mm on average. They are delta-coded and zlib-compressed, and the C library includes its own small decoder. To rebuild them from 100STYLE, run `python3 training/build_styles.py --data data/100STYLE --out models/styles`.
 
 ## Driving your skeleton
 

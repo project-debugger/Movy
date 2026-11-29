@@ -45,4 +45,11 @@ function root(c::Character)
     out = zeros(Float32, 3); ccall((:movy_char_root, lib), Cvoid, (Ptr{Cvoid}, Ptr{Float32}), c.ptr, out); out
 end
 speed(c::Character) = ccall((:movy_char_speed, lib), Float32, (Ptr{Cvoid},), c.ptr)
+# adds a movement style (models/styles/<Style>.gguf); returns its index (0 is the base motion)
+function add_style!(db::Database, path::AbstractString)
+    i = ccall((:movy_db_add_style, lib), Cint, (Ptr{Cvoid}, Cstring), db.ptr, path)
+    i < 0 && error("movy: " * unsafe_string(ccall((:movy_last_error, lib), Cstring, ())))
+    Int(i)
+end
+set_style!(c::Character, i::Integer) = ccall((:movy_char_set_style, lib), Cint, (Ptr{Cvoid}, Cint), c.ptr, i)
 end

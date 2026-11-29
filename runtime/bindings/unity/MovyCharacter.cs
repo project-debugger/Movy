@@ -14,6 +14,8 @@ using UnityEngine;
 public class MovyCharacter : MonoBehaviour
 {
     public string databaseFile = "Movy-Moves.gguf"; // in StreamingAssets
+    [Tooltip("Movement style: one of 100STYLE's 100 (Zombie, Old, Proud, ...) from StreamingAssets/styles/; empty: the base motion")]
+    public string style = "";
     public Transform cameraTransform;
     public bool readKeyboard = true;
     [HideInInspector] public Movy.Input input; // set from your own code (AI, network) with readKeyboard off
@@ -44,6 +46,7 @@ public class MovyCharacter : MonoBehaviour
         anim = GetComponent<Animator>(); anim.enabled = false; // Movy poses the bones
         if (db == null) db = new Movy.Database(System.IO.Path.Combine(Application.streamingAssetsPath, databaseFile));
         hero = new Movy.Character(db, Movy.Axes.Unity, transform.position.x, transform.position.z, transform.eulerAngles.y * Mathf.Deg2Rad);
+        SetStyle(style);
         if (!cameraTransform && Camera.main) cameraTransform = Camera.main.transform;
 
         int n = db.JointCount; bones = new Transform[n]; bindRot = new Quaternion[n]; standOffset = new Quaternion[n];
@@ -96,6 +99,16 @@ public class MovyCharacter : MonoBehaviour
             bones[j].rotation = q * standOffset[j] * bindRot[j];
         }
         bones[hips].position = new Vector3(p[hips * 3], p[hips * 3 + 1] + transform.position.y, p[hips * 3 + 2]);
+    }
+
+    /// <summary>Switches the movement style by name ("" for the base motion), loading its file the first time.</summary>
+    public void SetStyle(string name)
+    {
+        style = name ?? "";
+        if (style.Length == 0) { hero.Style = 0; return; }
+        int i = db.FindStyle(style);
+        if (i < 0) i = db.AddStyle(System.IO.Path.Combine(Application.streamingAssetsPath, "styles", style + ".gguf"));
+        hero.Style = i;
     }
 
     void OnDestroy() => hero?.Dispose();

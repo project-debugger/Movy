@@ -74,6 +74,45 @@ def gauss(x: np.ndarray, sigma: float) -> np.ndarray:
     return sum(k[i] * p[i:i + len(x)] for i in range(2 * r + 1))
 
 
+def clean_directions(L: np.ndarray, ix: dict, name: str) -> np.ndarray:
+    """Marker noise out of body-frame positions [F, P, 3]: each segment's direction (feet, arms, hands, head) loses
+    one-frame spikes and bursts, bone lengths and the ankles (so steps and contacts) untouched."""
+    F = len(L)
+    # feet: the recordings' foot markers jitter (375 frames where the ankle-to-toe direction jumps over 8 degrees for
+    # a frame and back, up to 27): on the character the foot snapped. The direction of each foot (ankle -> toe, toe ->
+    # toe tip) loses its one-frame spikes (median of 5 frames) and is lightly smoothed (Gaussian, 1.2 frames), each
+    # bone keeping its length; ankles, and so steps and contacts, untouched
+    L = L.copy()
+    # (and the same for the arms, hands and head: their markers glitch too - a hand flipping 100 degrees for a frame
+    # in a sprint - each segment's direction cleaned in turn from the body outward)
+    segs = [("Neck", "Head", ["Head", "HeadEnd"]), ("Head", "HeadEnd", ["HeadEnd"])]
+    for side in ("Left", "Right"):
+        segs += [(f"{side}Ankle", f"{side}Toe", [f"{side}Toe", f"{side}ToeEnd"]), (f"{side}Toe", f"{side}ToeEnd", [f"{side}ToeEnd"]),
+                 (f"{side}Shoulder", f"{side}Elbow", [f"{side}Elbow", f"{side}Wrist", f"{side}WristEnd"]),
+                 (f"{side}Elbow", f"{side}Wrist", [f"{side}Wrist", f"{side}WristEnd"]), (f"{side}Wrist", f"{side}WristEnd", [f"{side}WristEnd"])]
+    for a_, b_, rest in segs:
+        if True:
+            v = L[:, ix[b_]] - L[:, ix[a_]]; ln = np.linalg.norm(v, axis=1, keepdims=True)
+            u = v / np.maximum(ln, 1e-6)
+            # (CMU subject 104's foot markers jitter throughout, spikes of 9-28 degrees several frames long: twice)
+            for _ in range(2 if "_104_" in name else 1): u = median5(u)
+            u = gauss(u, 4.0 if "_104_" in name else 1.2)
+            # what still jumps over 10 degrees from its neighbours' midpoint (bursts of bad marker data a few frames
+            # long) is rebuilt by blending across from 4 frames before to 4 after
+            u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-6)
+            for _ in range(3):
+                mid = u[:-2] + u[2:]; mid /= np.maximum(np.linalg.norm(mid, axis=1, keepdims=True), 1e-6)
+                bad = np.where(np.degrees(np.arccos(np.clip(np.sum(u[1:-1] * mid, 1), -1, 1))) > 10)[0] + 1
+                if not len(bad): break
+                for f in bad:
+                    a0, a1 = max(0, f - 4), min(F - 1, f + 4)
+                    for g in range(a0 + 1, a1): w = (g - a0) / (a1 - a0); u[g] = u[a0] * (1 - w) + u[a1] * w
+                    u[a0 + 1:a1] /= np.maximum(np.linalg.norm(u[a0 + 1:a1], axis=1, keepdims=True), 1e-6)
+            shift = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-6) * ln - v
+            for j in rest: L[:, ix[j]] += shift
+    return L
+
+
 def gguf_bytes(kvs: list, tensors: list) -> bytes:
     """Minimal GGUF v3 writer: kvs [(key, 'str'|'u32', value)], tensors [(name, np.ndarray (int16 / int8))]."""
     s = lambda b: struct.pack("<Q", len(b.encode())) + b.encode()
@@ -195,38 +234,7 @@ def main() -> int:
             c_, s_ = np.cos(d), np.sin(d)
             for j, sg in ((lh, 1), (rh, -1)):
                 w = sg * v; L[:, j, 0] = mid[:, 0] + c_ * w[:, 0] - s_ * w[:, 1]; L[:, j, 1] = mid[:, 1] + s_ * w[:, 0] + c_ * w[:, 1]
-        # feet: the recordings' foot markers jitter (375 frames where the ankle-to-toe direction jumps over 8 degrees for
-        # a frame and back, up to 27): on the character the foot snapped. The direction of each foot (ankle -> toe, toe ->
-        # toe tip) loses its one-frame spikes (median of 5 frames) and is lightly smoothed (Gaussian, 1.2 frames), each
-        # bone keeping its length; ankles, and so steps and contacts, untouched
-        L = L.copy()
-        # (and the same for the arms, hands and head: their markers glitch too - a hand flipping 100 degrees for a frame
-        # in a sprint - each segment's direction cleaned in turn from the body outward)
-        segs = [("Neck", "Head", ["Head", "HeadEnd"]), ("Head", "HeadEnd", ["HeadEnd"])]
-        for side in ("Left", "Right"):
-            segs += [(f"{side}Ankle", f"{side}Toe", [f"{side}Toe", f"{side}ToeEnd"]), (f"{side}Toe", f"{side}ToeEnd", [f"{side}ToeEnd"]),
-                     (f"{side}Shoulder", f"{side}Elbow", [f"{side}Elbow", f"{side}Wrist", f"{side}WristEnd"]),
-                     (f"{side}Elbow", f"{side}Wrist", [f"{side}Wrist", f"{side}WristEnd"]), (f"{side}Wrist", f"{side}WristEnd", [f"{side}WristEnd"])]
-        for a_, b_, rest in segs:
-            if True:
-                v = L[:, ix[b_]] - L[:, ix[a_]]; ln = np.linalg.norm(v, axis=1, keepdims=True)
-                u = v / np.maximum(ln, 1e-6)
-                # (CMU subject 104's foot markers jitter throughout, spikes of 9-28 degrees several frames long: twice)
-                for _ in range(2 if "_104_" in name else 1): u = median5(u)
-                u = gauss(u, 4.0 if "_104_" in name else 1.2)
-                # what still jumps over 10 degrees from its neighbours' midpoint (bursts of bad marker data a few frames
-                # long) is rebuilt by blending across from 4 frames before to 4 after
-                u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-6)
-                for _ in range(3):
-                    mid = u[:-2] + u[2:]; mid /= np.maximum(np.linalg.norm(mid, axis=1, keepdims=True), 1e-6)
-                    bad = np.where(np.degrees(np.arccos(np.clip(np.sum(u[1:-1] * mid, 1), -1, 1))) > 10)[0] + 1
-                    if not len(bad): break
-                    for f in bad:
-                        a0, a1 = max(0, f - 4), min(F - 1, f + 4)
-                        for g in range(a0 + 1, a1): w = (g - a0) / (a1 - a0); u[g] = u[a0] * (1 - w) + u[a1] * w
-                        u[a0 + 1:a1] /= np.maximum(np.linalg.norm(u[a0 + 1:a1], axis=1, keepdims=True), 1e-6)
-                shift = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-6) * ln - v
-                for j in rest: L[:, ix[j]] += shift
+        L = clean_directions(L, ix, name)
         pose.append(np.round(L.reshape(F, -1) * 1000).astype(np.int16))
         root.append(np.round(np.concatenate([dl * 1000, dy[:, None] * 1e4], 1)).astype(np.int16))
         cont.append(con.astype(np.int8))

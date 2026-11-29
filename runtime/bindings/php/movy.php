@@ -31,7 +31,10 @@ final class Lib {
             void movy_char_update(movy_char *c, const movy_input *in, float dt);
             void movy_char_positions(const movy_char *c, float *out); void movy_char_rotations(const movy_char *c, float *out);
             void movy_char_root(const movy_char *c, float *out); void movy_char_contacts(const movy_char *c, float *out);
-            float movy_char_speed(const movy_char *c); int movy_char_state(const movy_char *c);', $lib);
+            float movy_char_speed(const movy_char *c); int movy_char_state(const movy_char *c);
+            int movy_db_add_style(movy_db *db, const char *path); int movy_style_count(const movy_db *db);
+            const char *movy_style_name(const movy_db *db, int i); int movy_style_find(const movy_db *db, const char *n);
+            int movy_char_set_style(movy_char *c, int i); int movy_char_get_style(const movy_char *c);', $lib);
     }
 }
 
@@ -43,6 +46,10 @@ final class Database {
         $this->jointCount = $f->movy_joint_count($this->ptr);
     }
     public function joint(string $name): int { return Lib::get()->movy_joint_find($this->ptr, $name); }
+    /** adds a movement style (models/styles/<Style>.gguf); returns its index */
+    public function addStyle(string $path): int { $f = Lib::get(); $i = $f->movy_db_add_style($this->ptr, $path); if ($i < 0) throw new \RuntimeException('movy: ' . $f->movy_last_error()); return $i; }
+    public function styles(): array { $f = Lib::get(); $o = []; for ($i = 0; $i < $f->movy_style_count($this->ptr); $i++) $o[] = $f->movy_style_name($this->ptr, $i); return $o; }
+    public function style(string $name): int { return Lib::get()->movy_style_find($this->ptr, $name); }
     public function __destruct() { if ($this->ptr) Lib::get()->movy_db_free($this->ptr); }
 }
 
@@ -68,6 +75,8 @@ final class Character {
     public function root(): array { Lib::get()->movy_char_root($this->ptr, $this->out); return [$this->out[0], $this->out[1], $this->out[2]]; }
     public function contacts(): array { Lib::get()->movy_char_contacts($this->ptr, $this->out); return [$this->out[0], $this->out[1], $this->out[2], $this->out[3]]; }
     public function speed(): float { return Lib::get()->movy_char_speed($this->ptr); }
+    public function setStyle(int $i): int { return Lib::get()->movy_char_set_style($this->ptr, $i); }
+    public function style(): int { return Lib::get()->movy_char_get_style($this->ptr); }
     public function state(): int { return Lib::get()->movy_char_state($this->ptr); }
     public function __destruct() { if ($this->ptr) Lib::get()->movy_char_free($this->ptr); }
 }
@@ -82,5 +91,9 @@ if (PHP_SAPI === 'cli' && realpath($argv[0] ?? '') === __FILE__) { // php movy.p
     }
     try { new Database('/no/such.gguf'); throw new \Exception('no error'); } catch (\RuntimeException $e) { echo 'error ok: ', $e->getMessage(), "\n"; }
     if ($hero->root()[0] < 3) throw new \Exception('did not move');
+    $old = $db->addStyle(dirname($argv[1] ?? 'models/x') . '/styles/Old.gguf'); $hero->setStyle($old);
+    for ($i = 0; $i < 300; $i++) $hero->update([0, 1]);
+    if ($db->styles() !== ['Neutral', 'Old'] || $hero->style() !== $old || $hero->speed() > 0.5) throw new \Exception('style');
+    printf("style ok: Old walks at %.2f m/s\n", $hero->speed());
     echo "php: all checks passed\n";
 }

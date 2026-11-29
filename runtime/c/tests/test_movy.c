@@ -129,6 +129,22 @@ int main(int argc, char **argv) {
     printf("cost: %.1f us per character per frame (100 characters, 10 s steering)\n", us);
     for (int i = 0; i < N; i++) movy_char_free(many[i]); }
 
+  /* styles: a style file adds its frames; a character set to it moves at the style's pace, in its frames */
+  { char sp[1024]; snprintf(sp, sizeof sp, "%s", path); char *slash = strrchr(sp, '/'); snprintf(slash ? slash + 1 : sp, sizeof sp - (slash ? (size_t)(slash + 1 - sp) : 0), "styles/Old.gguf");
+    CHECK(movy_style_count(db) == 1 && !strcmp(movy_style_name(db, 0), "Neutral"), "base style");
+    CHECK(movy_db_add_style(db, "/no/such/style.gguf") == -1, "missing style file accepted");
+    CHECK(movy_db_add_style_memory(db, "GGUF\3\0\0\0xxxxxxxxxxxxxxxxxxxxxxxx", 32) == -1, "garbage style accepted");
+    const int F0 = movy_frame_count(db), old = movy_db_add_style(db, sp);
+    CHECK(old == 1 && movy_style_find(db, "Old") == 1 && movy_frame_count(db) > F0 && strlen(movy_style_description(db, 1)) > 3, "add style: %s", movy_last_error());
+    movy_char *o = movy_char_new(db, 0, 0, 0);
+    CHECK(movy_char_set_style(o, old) == old && movy_char_get_style(o) == old && movy_char_set_style(o, 99) == 0, "set style");
+    movy_char_set_style(o, old); walk(o, 0, 1, MOVY_WALK, 5);
+    const float vOld = movy_char_speed(o);
+    movy_char_set_style(o, 0); walk(o, 0, 1, MOVY_WALK, 4); const float vBase = movy_char_speed(o);
+    printf("styles: Old walks at %.2f m/s, the base at %.2f m/s (%d frames added)\n", vOld, vBase, movy_frame_count(db) - F0);
+    CHECK(vOld < 0.5f && vBase > 1.2f, "style paces %.2f %.2f", vOld, vBase);
+    movy_char_free(o); }
+
   movy_char_free(c); movy_db_free(db);
   printf(fails ? "%d FAILED\n" : "all tests passed\n", fails);
   return fails ? 1 : 0;

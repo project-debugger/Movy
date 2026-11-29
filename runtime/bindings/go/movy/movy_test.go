@@ -59,3 +59,24 @@ func TestErrorsAndGoroutines(t *testing.T) {
 		t.Fatalf("%v", z)
 	}
 }
+
+func TestStyles(t *testing.T) {
+	db, _ := Load(dbPath)
+	defer db.Close()
+	old, err := db.AddStyle("../../../../models/styles/Old.gguf")
+	if err != nil || db.StyleName(old) != "Old" || db.Style("Old") != old {
+		t.Fatal("add style", err)
+	}
+	if _, err := db.AddStyle("/no/such.gguf"); err == nil {
+		t.Fatal("no error")
+	}
+	c := db.NewCharacter(0, 0, 0)
+	defer c.Close()
+	c.SetStyle(old)
+	for i := 0; i < 300; i++ {
+		c.Update(Input{Move: [2]float32{0, 1}}, 1.0/60)
+	}
+	if c.Speed() > 0.5 {
+		t.Fatalf("old man walks at %v", c.Speed())
+	}
+}

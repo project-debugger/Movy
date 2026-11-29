@@ -15,4 +15,9 @@ end
 local ok, err = pcall(movy.Database, "/no/such.gguf")
 assert(not ok and err:find("cannot open"), "no error"); print("error ok: " .. err)
 assert(select(1, hero:root()) > 3, "did not move")
+local old = db:add_style((arg[1] or "models/x"):match("^(.*[/\\])") .. "styles/Old.gguf")
+hero:set_style(old)
+for _ = 1, 300 do hero:update({ move = { 0, 1 } }, 1 / 60) end
+assert(hero:style() == old and db:styles()[2] == "Old" and hero:speed() < 0.5, "style")
+print(string.format("style ok: Old walks at %.2f m/s", hero:speed()))
 print("lua: all checks passed")

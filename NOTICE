@@ -25,6 +25,12 @@ Training data (the model weights are derived from it)
   Bruce Hahne (cgspeed), read from the mirror https://github.com/una-dinosauria/cmu-mocap.
   Not redistributed here. training/cmudata.py names the download.
 
+  Movement styles (models/styles/*.gguf, built by training/build_styles.py): 100STYLE's 100 styles (idle, forward,
+  backward and sideways walks and runs, transitions), each trimmed to about two minutes, cleaned of marker noise and
+  stored compressed. 100STYLE: Ian Mason, Sebastian Starke, Taku Komura, "Real-Time Style Modelling of Human
+  Locomotion via Feature-Wise Transformations and Local Motion Phases", Proc. ACM Comput. Graph. Interact. Tech. 5(1)
+  (I3D 2022); https://www.ianxmason.com/100style/ ; data CC BY 4.0, https://zenodo.org/records/8127870
+
   Human motion database (models/Movy-Moves.gguf, built by training/build_motion_db.py): joint positions retargeted
   from the two sources above, redistributed in that form: CMU subjects 16, 35, 69, 104, 127 (walks, runs, starts and
   stops; jumps: 16_01-07, 09, 10 and 127_21, 22, 25-28) and 100STYLE Neutral (standing, side steps) and BentKnees

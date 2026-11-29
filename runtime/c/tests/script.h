@@ -11,4 +11,12 @@ static void script_at(double t, movy_input *in) {
   if (t < 14) { in->move[1] = 1; in->gait = MOVY_CROUCH; return; }     /* crouch-walk */
   if (t < 16) { in->move[0] = 1; in->face[1] = 1; in->gait = MOVY_WALK; return; } /* strafe */
   if (t < 17) { in->move[0] = 0.6f; in->move[1] = 0.6f; in->face[1] = 1; in->gait = MOVY_JOG; return; } /* diagonal */
+  /* from 17 s in a movement style (the parity test sets it at 17 s): stand, walk, turn, run, side-step, stop */
+  if (t < 18) return;
+  if (t < 20) { in->move[1] = 1; in->gait = MOVY_WALK; return; }
+  if (t < 21.5) { in->move[0] = -1; in->gait = MOVY_WALK; return; }
+  if (t < 23) { in->move[0] = -1; in->gait = MOVY_RUN; return; }
+  if (t < 24.5) { in->move[1] = 1; in->face[0] = -1; in->gait = MOVY_WALK; return; }
 }
+#define SCRIPT_END 25.0
+#define SCRIPT_STYLE_AT 17.0

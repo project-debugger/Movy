@@ -37,6 +37,12 @@ pub const c = struct {
     pub extern fn movy_char_contacts(ch: *const movy_char, out: [*]f32) void;
     pub extern fn movy_char_speed(ch: *const movy_char) f32;
     pub extern fn movy_char_state(ch: *const movy_char) c_int;
+    pub extern fn movy_db_add_style(db: *movy_db, path: [*:0]const u8) c_int;
+    pub extern fn movy_style_count(db: *const movy_db) c_int;
+    pub extern fn movy_style_name(db: *const movy_db, style: c_int) ?[*:0]const u8;
+    pub extern fn movy_style_find(db: *const movy_db, name: [*:0]const u8) c_int;
+    pub extern fn movy_char_set_style(ch: *movy_char, style: c_int) c_int;
+    pub extern fn movy_char_get_style(ch: *const movy_char) c_int;
 };
 
 pub const Gait = enum(c_int) { walk = 0, jog = 1, run = 2, sprint = 3, crouch = 4 };
@@ -78,6 +84,14 @@ pub const Database = struct {
     }
     pub fn jointName(self: Database, j: usize) []const u8 {
         return std.mem.span(c.movy_joint_name(self.ptr, @intCast(j)));
+    }
+    /// adds a movement style (models/styles/<Style>.gguf); returns its index
+    pub fn addStyle(self: *Database, path: [:0]const u8) Error!usize {
+        const i = c.movy_db_add_style(self.ptr, path.ptr);
+        return if (i < 0) error.LoadFailed else @intCast(i);
+    }
+    pub fn styleName(self: Database, i: usize) []const u8 {
+        return if (c.movy_style_name(self.ptr, @intCast(i))) |n| std.mem.span(n) else "";
     }
     /// index of a joint by name ("Hips", "LeftKnee", ...)
     pub fn joint(self: Database, name: [:0]const u8) ?usize {
@@ -137,6 +151,10 @@ pub const Character = struct {
         var r: [4]f32 = undefined;
         c.movy_char_contacts(self.ptr, &r);
         return r;
+    }
+    /// moves in a style from Database.addStyle (0: the base motion)
+    pub fn setStyle(self: *Character, style: usize) void {
+        _ = c.movy_char_set_style(self.ptr, @intCast(style));
     }
     pub fn speed(self: *const Character) f32 {
         return c.movy_char_speed(self.ptr);

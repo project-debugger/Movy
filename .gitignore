@@ -226,3 +226,6 @@ __marimo__/
 tools/.baseline/
 tools/.baseline2/
 tools/.runs/
+
+# downloaded motion capture (see README: Train your own)
+data/

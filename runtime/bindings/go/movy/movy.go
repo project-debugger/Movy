@@ -130,6 +130,32 @@ func (d *Database) Joint(name string) int {
 	return int(C.movy_joint_find(d.p, cs))
 }
 
+// AddStyle adds a movement style (models/styles/<Style>.gguf, one of 100STYLE's 100) and returns its index for
+// Character.SetStyle. Add styles before characters update on other goroutines.
+func (d *Database) AddStyle(path string) (int, error) {
+	cs := C.CString(path)
+	defer C.free(unsafe.Pointer(cs))
+	i := int(C.movy_db_add_style(d.p, cs))
+	if i < 0 {
+		return -1, lastError()
+	}
+	return i, nil
+}
+
+// StyleCount is 1 + the styles added (style 0 is the base motion).
+func (d *Database) StyleCount() int        { return int(C.movy_style_count(d.p)) }
+func (d *Database) StyleName(i int) string { return C.GoString(C.movy_style_name(d.p, C.int(i))) }
+func (d *Database) StyleDescription(i int) string {
+	return C.GoString(C.movy_style_description(d.p, C.int(i)))
+}
+
+// Style returns an added style's index by name, or -1.
+func (d *Database) Style(name string) int {
+	cs := C.CString(name)
+	defer C.free(unsafe.Pointer(cs))
+	return int(C.movy_style_find(d.p, cs))
+}
+
 // StandPose is the pose rotations are measured from.
 func (d *Database) StandPose(axes Axes) [][3]float32 {
 	out := make([][3]float32, d.JointCount())
@@ -211,7 +237,11 @@ func (c *Character) Contacts() [4]float32 {
 	return [4]float32{float32(r[0]), float32(r[1]), float32(r[2]), float32(r[3])}
 }
 func (c *Character) Speed() float32 { return float32(C.movy_char_speed(c.p)) }
-func (c *Character) State() State   { return State(C.movy_char_state(c.p)) }
+
+// SetStyle moves in a style from Database.AddStyle (0: the base motion); returns the style now set.
+func (c *Character) SetStyle(i int) int { return int(C.movy_char_set_style(c.p, C.int(i))) }
+func (c *Character) Style() int         { return int(C.movy_char_get_style(c.p)) }
+func (c *Character) State() State       { return State(C.movy_char_state(c.p)) }
 
 func (c *Character) refresh() {
 	C.movy_char_positions(c.p, (*C.float)(unsafe.Pointer(&c.pos[0][0])))

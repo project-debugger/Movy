@@ -49,6 +49,9 @@ for name, res, args in [
     ("movy_joint_count", C.c_int, [_P]), ("movy_joint_name", C.c_char_p, [_P, C.c_int]), ("movy_joint_parent", C.c_int, [_P, C.c_int]),
     ("movy_joint_find", C.c_int, [_P, C.c_char_p]), ("movy_clip_count", C.c_int, [_P]), ("movy_frame_count", C.c_int, [_P]),
     ("movy_stand_pose", None, [_P, C.c_int, _F]),
+    ("movy_db_add_style", C.c_int, [_P, C.c_char_p]), ("movy_db_add_style_memory", C.c_int, [_P, C.c_void_p, C.c_size_t]),
+    ("movy_style_count", C.c_int, [_P]), ("movy_style_name", C.c_char_p, [_P, C.c_int]), ("movy_style_description", C.c_char_p, [_P, C.c_int]),
+    ("movy_style_find", C.c_int, [_P, C.c_char_p]), ("movy_char_set_style", C.c_int, [_P, C.c_int]), ("movy_char_get_style", C.c_int, [_P]),
     ("movy_char_new", _P, [_P, C.c_float, C.c_float, C.c_float]), ("movy_char_free", None, [_P]),
     ("movy_char_teleport", None, [_P, C.c_float, C.c_float, C.c_float]),
     ("movy_char_set_option", None, [_P, C.c_int, C.c_float]), ("movy_char_get_option", C.c_float, [_P, C.c_int]),
@@ -91,6 +94,28 @@ class Database:
     def joint(self, name):
         """index of a joint by name ("Hips", "LeftKnee", ...), or -1"""
         return _lib.movy_joint_find(self._p, name.encode())
+
+    def add_style(self, path=None, data=None):
+        """adds a movement style (models/styles/<Style>.gguf, one of 100STYLE's 100); returns its index"""
+        if data is not None:
+            buf = bytes(data); i = _lib.movy_db_add_style_memory(self._p, buf, len(buf))
+        else:
+            i = _lib.movy_db_add_style(self._p, os.fsencode(path))
+        if i < 0:
+            raise _err()
+        self.frame_count = _lib.movy_frame_count(self._p)
+        return i
+
+    @property
+    def styles(self):
+        """names of the styles added, index 0 the base motion"""
+        return [_lib.movy_style_name(self._p, i).decode() for i in range(_lib.movy_style_count(self._p))]
+
+    def style(self, name):
+        return _lib.movy_style_find(self._p, name.encode())
+
+    def style_description(self, i):
+        d = _lib.movy_style_description(self._p, i); return d.decode() if d else ""
 
     def stand_pose(self, axes=AXES_GLTF):
         out = (C.c_float * (self.joint_count * 3))()
@@ -174,6 +199,15 @@ class Character:
     @property
     def speed(self):
         return _lib.movy_char_speed(self._p)
+
+    @property
+    def style(self):
+        """the movement style (0: the base motion); set it to an index from Database.add_style"""
+        return _lib.movy_char_get_style(self._p)
+
+    @style.setter
+    def style(self, i):
+        _lib.movy_char_set_style(self._p, i)
 
     @property
     def state(self):

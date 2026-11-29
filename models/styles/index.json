@@ -1,0 +1,705 @@
+{
+ "styles": [
+  {
+   "style": "Aeroplane",
+   "description": "Both arms raised as wings \u2013 tilting from side to side",
+   "file": "Aeroplane.gguf",
+   "bytes": 180747,
+   "seconds": 112.1
+  },
+  {
+   "style": "Akimbo",
+   "description": "Hands on hips",
+   "file": "Akimbo.gguf",
+   "bytes": 179720,
+   "seconds": 112.1
+  },
+  {
+   "style": "Angry",
+   "description": "Swing lower arms aggressively - fists closed",
+   "file": "Angry.gguf",
+   "bytes": 233554,
+   "seconds": 112.1
+  },
+  {
+   "style": "ArmsAboveHead",
+   "description": "Arms raised straight above head",
+   "file": "ArmsAboveHead.gguf",
+   "bytes": 191835,
+   "seconds": 112.1
+  },
+  {
+   "style": "ArmsBehindBack",
+   "description": "Prince Phillip Walk \u2013 hands clasped behind back",
+   "file": "ArmsBehindBack.gguf",
+   "bytes": 180911,
+   "seconds": 112.1
+  },
+  {
+   "style": "ArmsBySide",
+   "description": "Keep arms fixed by side and do not move them",
+   "file": "ArmsBySide.gguf",
+   "bytes": 181103,
+   "seconds": 112.1
+  },
+  {
+   "style": "ArmsFolded",
+   "description": "Right arm folded over left",
+   "file": "ArmsFolded.gguf",
+   "bytes": 180388,
+   "seconds": 112.1
+  },
+  {
+   "style": "Balance",
+   "description": "Arms out to side for balance - tilting side to side",
+   "file": "Balance.gguf",
+   "bytes": 167528,
+   "seconds": 112.1
+  },
+  {
+   "style": "BeatChest",
+   "description": "Beat chest while moving normally",
+   "file": "BeatChest.gguf",
+   "bytes": 198838,
+   "seconds": 112.1
+  },
+  {
+   "style": "BentForward",
+   "description": "Tilt torso forwards",
+   "file": "BentForward.gguf",
+   "bytes": 185631,
+   "seconds": 112.1
+  },
+  {
+   "style": "BentKnees",
+   "description": "Bend knees as much as possible",
+   "file": "BentKnees.gguf",
+   "bytes": 167062,
+   "seconds": 112.1
+  },
+  {
+   "style": "BigSteps",
+   "description": "As large steps as possible",
+   "file": "BigSteps.gguf",
+   "bytes": 206203,
+   "seconds": 112.1
+  },
+  {
+   "style": "BouncyLeft",
+   "description": "Step normally with right foot but spring off left foot",
+   "file": "BouncyLeft.gguf",
+   "bytes": 234709,
+   "seconds": 122.2
+  },
+  {
+   "style": "BouncyRight",
+   "description": "Step normally with left foot but spring off right foot",
+   "file": "BouncyRight.gguf",
+   "bytes": 235350,
+   "seconds": 122.2
+  },
+  {
+   "style": "Cat",
+   "description": "Use hands as paws - step opposite hand and foot",
+   "file": "Cat.gguf",
+   "bytes": 174261,
+   "seconds": 112.1
+  },
+  {
+   "style": "Chicken",
+   "description": "Bob head - arms as wings",
+   "file": "Chicken.gguf",
+   "bytes": 206979,
+   "seconds": 112.1
+  },
+  {
+   "style": "CrossOver",
+   "description": "Step each foot in front of other leg",
+   "file": "CrossOver.gguf",
+   "bytes": 188475,
+   "seconds": 112.1
+  },
+  {
+   "style": "Crouched",
+   "description": "Sqaut slightly and bend back",
+   "file": "Crouched.gguf",
+   "bytes": 178228,
+   "seconds": 112.1
+  },
+  {
+   "style": "CrowdAvoidance",
+   "description": "Occasionally turning shoulders or turn sideways to avoid others",
+   "file": "CrowdAvoidance.gguf",
+   "bytes": 190967,
+   "seconds": 112.1
+  },
+  {
+   "style": "Depressed",
+   "description": "Head bowed arms swinging",
+   "file": "Depressed.gguf",
+   "bytes": 186949,
+   "seconds": 112.1
+  },
+  {
+   "style": "Dinosaur",
+   "description": "Like a t-rex arms close to body dinosaur posture",
+   "file": "Dinosaur.gguf",
+   "bytes": 181730,
+   "seconds": 112.1
+  },
+  {
+   "style": "DragLeftLeg",
+   "description": "Drag left foot along the floor",
+   "file": "DragLeftLeg.gguf",
+   "bytes": 182423,
+   "seconds": 112.1
+  },
+  {
+   "style": "DragRightLeg",
+   "description": "Drag right foot along the floor",
+   "file": "DragRightLeg.gguf",
+   "bytes": 182185,
+   "seconds": 112.1
+  },
+  {
+   "style": "Drunk",
+   "description": "Stumbling around at random. Various foot step sizes and arm motions",
+   "file": "Drunk.gguf",
+   "bytes": 213721,
+   "seconds": 112.1
+  },
+  {
+   "style": "DuckFoot",
+   "description": "Toes pointing inwards",
+   "file": "DuckFoot.gguf",
+   "bytes": 177611,
+   "seconds": 112.1
+  },
+  {
+   "style": "Elated",
+   "description": "Swing arms with spring",
+   "file": "Elated.gguf",
+   "bytes": 238788,
+   "seconds": 112.1
+  },
+  {
+   "style": "FairySteps",
+   "description": "One foot in front of the other so the heel touches the toe",
+   "file": "FairySteps.gguf",
+   "bytes": 161877,
+   "seconds": 112.1
+  },
+  {
+   "style": "Flapping",
+   "description": "Flap arms as wings on tiptoes",
+   "file": "Flapping.gguf",
+   "bytes": 213520,
+   "seconds": 112.1
+  },
+  {
+   "style": "FlickLegs",
+   "description": "Knees together and flick legs to sides as moving",
+   "file": "FlickLegs.gguf",
+   "bytes": 199544,
+   "seconds": 112.1
+  },
+  {
+   "style": "Followed",
+   "description": "Check behind occasionally",
+   "file": "Followed.gguf",
+   "bytes": 206257,
+   "seconds": 112.1
+  },
+  {
+   "style": "GracefulArms",
+   "description": "One arm across chest the other extended walk tall",
+   "file": "GracefulArms.gguf",
+   "bytes": 186487,
+   "seconds": 112.1
+  },
+  {
+   "style": "HandsBetweenLegs",
+   "description": "Bent back \u2013 legs wide - hands swing between legs.",
+   "file": "HandsBetweenLegs.gguf",
+   "bytes": 216248,
+   "seconds": 122.2
+  },
+  {
+   "style": "HandsInPockets",
+   "description": "Place hands in pockets and walk and run",
+   "file": "HandsInPockets.gguf",
+   "bytes": 184186,
+   "seconds": 112.1
+  },
+  {
+   "style": "Heavyset",
+   "description": "Walking as a muscle man tensed biceps",
+   "file": "Heavyset.gguf",
+   "bytes": 179872,
+   "seconds": 112.1
+  },
+  {
+   "style": "HighKnees",
+   "description": "Lift knees high but only knees \u2013 not marching",
+   "file": "HighKnees.gguf",
+   "bytes": 204721,
+   "seconds": 112.1
+  },
+  {
+   "style": "InTheDark",
+   "description": "Feeling around as if in darkness",
+   "file": "InTheDark.gguf",
+   "bytes": 188150,
+   "seconds": 112.1
+  },
+  {
+   "style": "KarateChop",
+   "description": "Open hands swing hand with each step to do a karate chop",
+   "file": "KarateChop.gguf",
+   "bytes": 194702,
+   "seconds": 112.1
+  },
+  {
+   "style": "Kick",
+   "description": "Kick with every step",
+   "file": "Kick.gguf",
+   "bytes": 201759,
+   "seconds": 112.1
+  },
+  {
+   "style": "LawnMower",
+   "description": "Roll hands over one another like disco move and tilt torso forwards and then back",
+   "file": "LawnMower.gguf",
+   "bytes": 213692,
+   "seconds": 112.1
+  },
+  {
+   "style": "LeanBack",
+   "description": "Bent backwards",
+   "file": "LeanBack.gguf",
+   "bytes": 184693,
+   "seconds": 112.1
+  },
+  {
+   "style": "LeanLeft",
+   "description": "Normal motion upperbody tilted right",
+   "file": "LeanLeft.gguf",
+   "bytes": 188393,
+   "seconds": 112.1
+  },
+  {
+   "style": "LeanRight",
+   "description": "Normal motion upperbody tilted left",
+   "file": "LeanRight.gguf",
+   "bytes": 183398,
+   "seconds": 112.1
+  },
+  {
+   "style": "LeftHop",
+   "description": "Hop on left foot",
+   "file": "LeftHop.gguf",
+   "bytes": 258740,
+   "seconds": 122.2
+  },
+  {
+   "style": "LegsApart",
+   "description": "Legs relatively straight wide apart",
+   "file": "LegsApart.gguf",
+   "bytes": 193620,
+   "seconds": 112.1
+  },
+  {
+   "style": "LimpLeft",
+   "description": "Keep left leg straight and limp",
+   "file": "LimpLeft.gguf",
+   "bytes": 184803,
+   "seconds": 112.1
+  },
+  {
+   "style": "LimpRight",
+   "description": "Keep right leg straight and limp",
+   "file": "LimpRight.gguf",
+   "bytes": 183334,
+   "seconds": 112.1
+  },
+  {
+   "style": "LookUp",
+   "description": "Tilt head to look at ceiling",
+   "file": "LookUp.gguf",
+   "bytes": 178740,
+   "seconds": 112.1
+  },
+  {
+   "style": "Lunge",
+   "description": "Wide step bend knee every step in lunge position",
+   "file": "Lunge.gguf",
+   "bytes": 193704,
+   "seconds": 112.1
+  },
+  {
+   "style": "March",
+   "description": "High knees swing arms at elbows",
+   "file": "March.gguf",
+   "bytes": 217014,
+   "seconds": 112.1
+  },
+  {
+   "style": "Monk",
+   "description": "Interlock hands in front of pelvis head slightly bowed",
+   "file": "Monk.gguf",
+   "bytes": 161065,
+   "seconds": 112.1
+  },
+  {
+   "style": "Morris",
+   "description": "Swing hands side to side as if waving hankies. Bouncy/skipping footsteps",
+   "file": "Morris.gguf",
+   "bytes": 230758,
+   "seconds": 112.1
+  },
+  {
+   "style": "Neutral",
+   "description": "Normal walking",
+   "file": "Neutral.gguf",
+   "bytes": 189090,
+   "seconds": 112.1
+  },
+  {
+   "style": "Old",
+   "description": "Hunchbacked move very slowly",
+   "file": "Old.gguf",
+   "bytes": 138624,
+   "seconds": 112.1
+  },
+  {
+   "style": "OnHeels",
+   "description": "Walk on heels with toes raised",
+   "file": "OnHeels.gguf",
+   "bytes": 201370,
+   "seconds": 112.1
+  },
+  {
+   "style": "OnPhoneLeft",
+   "description": "Holding phone in left",
+   "file": "OnPhoneLeft.gguf",
+   "bytes": 189182,
+   "seconds": 112.1
+  },
+  {
+   "style": "OnPhoneRight",
+   "description": "Holding phone in right",
+   "file": "OnPhoneRight.gguf",
+   "bytes": 184629,
+   "seconds": 112.1
+  },
+  {
+   "style": "OnToesBentForward",
+   "description": "As bent forward style but on tip toes",
+   "file": "OnToesBentForward.gguf",
+   "bytes": 182919,
+   "seconds": 112.1
+  },
+  {
+   "style": "OnToesCrouched",
+   "description": "As crouched style but on tip toes",
+   "file": "OnToesCrouched.gguf",
+   "bytes": 174571,
+   "seconds": 110.8
+  },
+  {
+   "style": "PendulumHands",
+   "description": "Squat slightly make right angle with elbows and swing hands freely",
+   "file": "PendulumHands.gguf",
+   "bytes": 197890,
+   "seconds": 112.1
+  },
+  {
+   "style": "Penguin",
+   "description": "Waddle with feet close together",
+   "file": "Penguin.gguf",
+   "bytes": 162902,
+   "seconds": 112.1
+  },
+  {
+   "style": "PigeonToed",
+   "description": "Toes turned inwards",
+   "file": "PigeonToed.gguf",
+   "bytes": 172935,
+   "seconds": 112.1
+  },
+  {
+   "style": "Proud",
+   "description": "Straight back arms move as if marching to a lesser degree",
+   "file": "Proud.gguf",
+   "bytes": 196847,
+   "seconds": 111.5
+  },
+  {
+   "style": "Punch",
+   "description": "Punch with every step",
+   "file": "Punch.gguf",
+   "bytes": 207083,
+   "seconds": 112.1
+  },
+  {
+   "style": "Quail",
+   "description": "Arms straight by sides slightly back very small quick steps",
+   "file": "Quail.gguf",
+   "bytes": 168582,
+   "seconds": 112.1
+  },
+  {
+   "style": "RaisedLeftArm",
+   "description": "Raise left arm perpendicular to body",
+   "file": "RaisedLeftArm.gguf",
+   "bytes": 188263,
+   "seconds": 112.1
+  },
+  {
+   "style": "RaisedRightArm",
+   "description": "Raise right arm perpendicular to body",
+   "file": "RaisedRightArm.gguf",
+   "bytes": 181233,
+   "seconds": 112.1
+  },
+  {
+   "style": "RightHop",
+   "description": "Hop on right foot",
+   "file": "RightHop.gguf",
+   "bytes": 260766,
+   "seconds": 122.2
+  },
+  {
+   "style": "Roadrunner",
+   "description": "Arms behind as wings pick up knees - bent a little",
+   "file": "Roadrunner.gguf",
+   "bytes": 210182,
+   "seconds": 112.1
+  },
+  {
+   "style": "Robot",
+   "description": "Stiff movements arms bending at elbows",
+   "file": "Robot.gguf",
+   "bytes": 182957,
+   "seconds": 112.1
+  },
+  {
+   "style": "Rocket",
+   "description": "Bent to flat back with hands behind as thrusters",
+   "file": "Rocket.gguf",
+   "bytes": 181847,
+   "seconds": 112.1
+  },
+  {
+   "style": "Rushed",
+   "description": "Rushing about swinging arms for extra momentum",
+   "file": "Rushed.gguf",
+   "bytes": 240464,
+   "seconds": 112.1
+  },
+  {
+   "style": "ShieldedLeft",
+   "description": "Squat down with left arm raised in block as if holding a shield above head. Right harm as if holding a sword",
+   "file": "ShieldedLeft.gguf",
+   "bytes": 169417,
+   "seconds": 112.1
+  },
+  {
+   "style": "ShieldedRight",
+   "description": "Squat down with right arm raised in block as if holding a shield above head. Left arm as if holding a sword",
+   "file": "ShieldedRight.gguf",
+   "bytes": 172265,
+   "seconds": 112.1
+  },
+  {
+   "style": "Skip",
+   "description": "Skipping like a child",
+   "file": "Skip.gguf",
+   "bytes": 228719,
+   "seconds": 112.1
+  },
+  {
+   "style": "SlideFeet",
+   "description": "Barely lift feet off the floor/kick into floor",
+   "file": "SlideFeet.gguf",
+   "bytes": 178413,
+   "seconds": 112.1
+  },
+  {
+   "style": "SpinAntiClock",
+   "description": "Rotate anticlockwise as you move",
+   "file": "SpinAntiClock.gguf",
+   "bytes": 222227,
+   "seconds": 132.2
+  },
+  {
+   "style": "SpinClock",
+   "description": "Rotate in clockwise circles as you move",
+   "file": "SpinClock.gguf",
+   "bytes": 227265,
+   "seconds": 132.2
+  },
+  {
+   "style": "Star",
+   "description": "Wide arms and legs. Arms slightly below horizontal",
+   "file": "Star.gguf",
+   "bytes": 186559,
+   "seconds": 112.1
+  },
+  {
+   "style": "StartStop",
+   "description": "Pause briefly after after step",
+   "file": "StartStop.gguf",
+   "bytes": 152368,
+   "seconds": 112.1
+  },
+  {
+   "style": "Stiff",
+   "description": "Stiff limbs arms straight",
+   "file": "Stiff.gguf",
+   "bytes": 182293,
+   "seconds": 112.1
+  },
+  {
+   "style": "Strutting",
+   "description": "With swagger leant slightly back arms swinging freely",
+   "file": "Strutting.gguf",
+   "bytes": 195349,
+   "seconds": 112.1
+  },
+  {
+   "style": "Superman",
+   "description": "Right arm raised like superman flying",
+   "file": "Superman.gguf",
+   "bytes": 188749,
+   "seconds": 112.1
+  },
+  {
+   "style": "Swat",
+   "description": "As if holding a rifle and raiding a building",
+   "file": "Swat.gguf",
+   "bytes": 182247,
+   "seconds": 112.1
+  },
+  {
+   "style": "Sweep",
+   "description": "Sweeping with a broom while moving",
+   "file": "Sweep.gguf",
+   "bytes": 191056,
+   "seconds": 112.1
+  },
+  {
+   "style": "Swimming",
+   "description": "Breastroke walking",
+   "file": "Swimming.gguf",
+   "bytes": 201707,
+   "seconds": 112.1
+  },
+  {
+   "style": "SwingArmsRound",
+   "description": "Swing arms round body (right in front left at back then switch)",
+   "file": "SwingArmsRound.gguf",
+   "bytes": 205898,
+   "seconds": 112.1
+  },
+  {
+   "style": "SwingShoulders",
+   "description": "Rotate torso and shoulders left to right and back",
+   "file": "SwingShoulders.gguf",
+   "bytes": 201610,
+   "seconds": 112.1
+  },
+  {
+   "style": "Teapot",
+   "description": "One arm on hip other arm raised",
+   "file": "Teapot.gguf",
+   "bytes": 182339,
+   "seconds": 112.1
+  },
+  {
+   "style": "Tiptoe",
+   "description": "Walk on toes with heels raised",
+   "file": "Tiptoe.gguf",
+   "bytes": 185031,
+   "seconds": 112.1
+  },
+  {
+   "style": "TogetherStep",
+   "description": "Step left foot - then together \u2013 then right foot.",
+   "file": "TogetherStep.gguf",
+   "bytes": 180078,
+   "seconds": 112.1
+  },
+  {
+   "style": "TwoFootJump",
+   "description": "Feet together and jump",
+   "file": "TwoFootJump.gguf",
+   "bytes": 230383,
+   "seconds": 110.4
+  },
+  {
+   "style": "WalkingStickLeft",
+   "description": "Walk with a stick \u2013 used broom handle",
+   "file": "WalkingStickLeft.gguf",
+   "bytes": 181818,
+   "seconds": 112.1
+  },
+  {
+   "style": "WalkingStickRight",
+   "description": "Walk with a stick \u2013 used broom handle",
+   "file": "WalkingStickRight.gguf",
+   "bytes": 181532,
+   "seconds": 112.1
+  },
+  {
+   "style": "Waving",
+   "description": "Waving at somebody else at random",
+   "file": "Waving.gguf",
+   "bytes": 200849,
+   "seconds": 112.1
+  },
+  {
+   "style": "WhirlArms",
+   "description": "Windmill arms",
+   "file": "WhirlArms.gguf",
+   "bytes": 242152,
+   "seconds": 122.2
+  },
+  {
+   "style": "WideLegs",
+   "description": "Legs apart motions",
+   "file": "WideLegs.gguf",
+   "bytes": 187983,
+   "seconds": 112.1
+  },
+  {
+   "style": "WiggleHips",
+   "description": "Hands raised infront of body wiggle hips side to side",
+   "file": "WiggleHips.gguf",
+   "bytes": 177708,
+   "seconds": 112.1
+  },
+  {
+   "style": "WildArms",
+   "description": "Swing arms much more than normal almost punching into the air",
+   "file": "WildArms.gguf",
+   "bytes": 230282,
+   "seconds": 112.1
+  },
+  {
+   "style": "WildLegs",
+   "description": "Kick legs into the air with each step",
+   "file": "WildLegs.gguf",
+   "bytes": 207261,
+   "seconds": 112.1
+  },
+  {
+   "style": "Zombie",
+   "description": "Arms infront like zombie",
+   "file": "Zombie.gguf",
+   "bytes": 183434,
+   "seconds": 112.1
+  }
+ ],
+ "total_bytes": 19404501
+}

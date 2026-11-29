@@ -54,6 +54,7 @@ export class NeuralHuman {
     if (opts.moves) {
       this.moves = opts.moves; this.runFrom = 0; this.footRoot = 0; this.straight = 0;
       this.speeds = { crouch: 0.9, walk: 1.5, jog: 2.7, run: 3.3, sprint: 4.4, ...opts.speeds }; // (walk 1.5 m/s: brisk, not strolling)
+      this.baseSpeeds = { ...this.speeds }; this.style = 0;
     }
     if (opts.model) this.rig = new HumanRig(THREE, opts.model, this.root, this.ix, m.start_pose);
     // real recorded motion needs none of the posture help the network's stiff walk gets (lean, wider arm swing, bent elbows)
@@ -67,6 +68,7 @@ export class NeuralHuman {
       // keeps more elbow bend, the torso steadier: swing x1.7, elbows 5 degrees straighter than recorded, twist x1.25)
       this.rig.posture = { lean: 1.5, swing: 1.7, elbow: -5, fwd: 2 }; this.rig.shrug = 0.8; this.rig.twistGain = 1.25; // (the database's shoulders are calibrated)
       this.rig.wrist = 0; // the hand stays in line with the forearm: the recorded hands flop, the wrist cocking back on every forward swing
+      this.basePosture = { posture: { ...this.rig.posture }, shrug: this.rig.shrug, twistGain: this.rig.twistGain, wrist: this.rig.wrist };
     }
     else this.buildBody();
     this.reset(0, 0, 0);
@@ -158,11 +160,32 @@ export class NeuralHuman {
     }
     this.rootVel = [f[0] * v, f[1] * v]; this.labS = this.labels.map((l) => (l === 'run' ? 1 : this.labS[this.labels.indexOf(l)]));
   }
+  // A style (MotionDB.addStyle; 0: the base). The character then stands, walks and runs in that style, at the style's own
+  // recorded paces (forward, sideways, backward; jog, run and sprint all at its run's pace: 100STYLE has one run a style);
+  // jumps and crouching stay the base's. The finishing touches tuned for the base walk (wider arm swing, trunk lean,
+  // hip tone, straightened wrists, run form) are off: a style plays as recorded (an Aeroplane's arms stay wings).
+  setStyle(i) {
+    const M = this.moves; if (!M) return;
+    i = M.styles[i] ? i : 0; if (i === this.style) return; this.style = i;
+    const sp = M.styles[i].speeds, b = this.baseSpeeds;
+    if (i === 0 || !sp) { this.speeds = { ...b }; this.strafe = null; }
+    else {
+      const walk = sp.walk || b.walk, run = Math.max(sp.run || b.jog, walk * 1.2);
+      this.speeds = { crouch: b.crouch, walk, jog: run, run, sprint: run };
+      this.strafe = { side: sp.sideWalk || walk * 0.7, back: sp.backWalk || walk * 0.6, sideRun: sp.sideRun || run * 0.6, backRun: sp.backRun || run * 0.5, maxWalk: (walk + run) / 2 };
+    }
+    if (this.rig && this.basePosture) {
+      const bp = this.basePosture, raw = i !== 0;
+      this.rig.posture = raw ? { lean: 0, swing: 1, elbow: 0, fwd: 0 } : { ...bp.posture };
+      this.rig.shrug = raw ? 1 : bp.shrug; this.rig.twistGain = raw ? 1 : bp.twistGain; this.rig.wrist = raw ? 0.3 : bp.wrist;
+    }
+    if (this.mm) this.mm.t = 1; // look for the new style's frames at once
+  }
   desired() {
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1])), g = this.gait || c.gait;
     const face = c.face && Math.hypot(c.face[0], c.face[1]) > 1e-3 ? Math.atan2(c.face[0], c.face[1]) : null;
     if (mag < 0.05) { this.aimYaw = 0; return { v: [0, 0], yaw: face ?? this.faceYaw, moving: false }; }
-    let sp = g === 'walk' || g === 'crouch' ? Math.max(this.speeds.crouch, (this.speeds[g] ?? this.speeds.walk) * Math.max(0.7, mag))
+    let sp = g === 'walk' || g === 'crouch' ? Math.max(this.style ? 0 : this.speeds.crouch, (this.speeds[g] ?? this.speeds.walk) * Math.max(0.7, mag))
       : (this.speeds[g] ?? this.speeds.walk) * (mag > 0.6 ? 1 : 0.6);
     let dir = Math.atan2(c.move[0], c.move[1]);
     // motion matching: side and back steps go at the recorded side-steppers' pace (~0.6 m/s); asked for more, the body
@@ -171,7 +194,7 @@ export class NeuralHuman {
     // sideways and ~1.25 back)
     if (this.moves && face !== null) {
       const off = Math.abs(wrapA(dir - face)), k = clamp((off - 0.5) / 0.7, 0, 1), back = clamp((off - 2.0) / 0.6, 0, 1), fast = g === 'jog' || g === 'run' || g === 'sprint';
-      const cap = lerp(fast ? 1.6 : 1.0, fast ? 1.25 : 0.85, back) * this.scale; sp = lerp(sp, Math.min(sp, cap), k);
+      const st = this.strafe, cap = lerp(fast ? (st?.sideRun ?? 1.6) : (st?.side ?? 1.0), fast ? (st?.backRun ?? 1.25) : (st?.back ?? 0.85), back) * this.scale; sp = lerp(sp, Math.min(sp, cap), k);
     }
     // running, the path's direction turns at a limited rate (runTurn rad/s: at 3.5 m/s a curve of ~1.2 m radius), as a
     // runner curves through a turn; asked to turn on the spot at speed the network loses its run
@@ -233,12 +256,17 @@ export class NeuralHuman {
       // path picks which); otherwise frames of the wanted kind
       // (walking never picks frames about to run: the first steps of a run from standing; jogging never those about to
       // sprint)
-      const maxFut = { walk: 2.0, crouch: 1.7, jog: 3.6 }[this.gait] ?? Infinity;
-      const [bf, bm, bc] = jump ? M.searchVaried(q, JUMP, () => this.rnd()) : M.search(q, [mm.f, mm.mir], want, maxFut);
+      const sty = this.style || 0, R = M.range ? M.range(sty, want) : { start: 0, end: M.F };
+      const maxFut = sty ? (this.gait === 'walk' ? this.strafe.maxWalk : Infinity) : { walk: 2.0, crouch: 1.7, jog: 3.6 }[this.gait] ?? Infinity;
+      let [bf, bm, bc] = jump ? M.searchVaried(q, JUMP, () => this.rnd()) : M.search(q, [mm.f, mm.mir], want, maxFut, sty);
+      // (a style with nothing under the speed limit: any of its frames; then the base's)
+      if (bf < 0 && !jump && sty) [bf, bm, bc] = M.search(q, [mm.f, mm.mir], want, Infinity, sty);
+      if (bf < 0 && !jump && sty) [bf, bm, bc] = M.search(q, [mm.f, mm.mir], want, maxFut, 0);
       // only move when the match is clearly better than playing on (every move is a blend; most searches should keep
       // the recording going), or when the recording is about to end or is of the wrong kind (crouched when standing up,
       // and back; a jump's recording plays on after landing for as long as it suits)
-      const kind = M.tag[mm.f], fits = (kind === want || (kind === JUMP && want === LOCO)) && M.futMax[mm.f] <= maxFut;
+      const kind = M.tag[mm.f], inStyle = kind !== LOCO || (mm.f >= R.start && mm.f < R.end);
+      const fits = (kind === want || (kind === JUMP && want === LOCO)) && M.futMax[mm.f] <= maxFut && inStyle;
       const cur = M.ok[mm.f] && fits && !jump ? M.costOf(q, mm.f, mm.mir) : Infinity;
       // (and at most one move every 0.2 s unless it must: moving again while the last blend still ran stacked blends,
       // the arms whipping up to ~40 degrees in a frame as the stick swept round)
@@ -305,6 +333,7 @@ export class NeuralHuman {
   // turn (so the shoulders counter-rotate a little more against the hips, as men's do), the legs follow through the leg
   // solver, the feet stay where they land. (Draw-only, like crouchDeep: matching sees the recording.)
   gaitTone(pose, dt) {
+    if (this.style) return pose; // (a style keeps its own hips)
     const ix = this.ix, lh = ix.LeftHip * 3, rh = ix.RightHip * 3, out = pose === this.mm?.out ? Float32Array.from(pose) : pose;
     const mx = (out[lh] + out[rh]) / 2, my = (out[lh + 1] + out[rh + 1]) / 2, mz = (out[lh + 2] + out[rh + 2]) / 2;
     const vx = out[lh] - mx, vy = out[lh + 1] - my, vz = out[lh + 2] - mz, len = Math.hypot(vx, vy, vz);
@@ -682,7 +711,7 @@ export class NeuralHuman {
   render(W, dt) {
     if (this.rig) {
       // hands close loosely as the body speeds up into a run
-      this.grip = (this.grip ?? 0) + (clamp(((this.speedAvg ?? 0) / this.scale - 1.8) / 1.2, 0, 1) - (this.grip ?? 0)) * 0.05;
+      this.grip = (this.grip ?? 0) + ((this.style ? 0 : clamp(((this.speedAvg ?? 0) / this.scale - 1.8) / 1.2, 0, 1)) - (this.grip ?? 0)) * 0.05;
       const g = this.glance, look = this.look || (this.look = {}); look.yaw = g.yaw; look.pitch = g.pitch; look.face = this.faceS;
       look.move = clamp(((this.speedAvg ?? 0) / this.scale - 0.2) / 0.9, 0, 1); look.dt = dt ?? 1 / 60; // 0 standing - 1 at a walk's pace
       look.contacts = this.cS; // heel / ball contacts (smoothed), for the leg muscles
@@ -699,7 +728,7 @@ export class NeuralHuman {
         look.spine = { pitch: s.p, roll: s.r }; }
       // running form (motion matching), set against a filmed runner and sprinter: the trunk leans further into a run
       // (+3 degrees at a jog's pace, +8 at a sprint's), the arms swing wider and further back
-      if (this.moves) { const v = (this.speedAvg ?? 0) / this.scale; look.sprint = clamp((v - 3.4) / 1.0, 0, 1); look.runLean = 4 * clamp((v - 2.0) / 0.8, 0, 1) + 7 * look.sprint;
+      if (this.moves) { const v = this.style ? 0 : (this.speedAvg ?? 0) / this.scale; look.sprint = clamp((v - 3.4) / 1.0, 0, 1); look.runLean = 4 * clamp((v - 2.0) / 0.8, 0, 1) + 7 * look.sprint;
         look.runArms = this.runArms || (this.runArms = { gain: 1.9, back: 18, sprintGain: 1.3, sprintBack: 12 }); }
       this.rig.pose(W, look, this.grip); return;
     }

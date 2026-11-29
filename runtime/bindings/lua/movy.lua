@@ -21,6 +21,9 @@ void movy_char_update(movy_char *c, const movy_input *in, float dt);
 void movy_char_positions(const movy_char *c, float *out); void movy_char_rotations(const movy_char *c, float *out);
 void movy_char_root(const movy_char *c, float *out); void movy_char_contacts(const movy_char *c, float *out);
 float movy_char_speed(const movy_char *c); int movy_char_state(const movy_char *c);
+int movy_db_add_style(movy_db *db, const char *path); int movy_style_count(const movy_db *db);
+const char *movy_style_name(const movy_db *db, int i); int movy_style_find(const movy_db *db, const char *name);
+int movy_char_set_style(movy_char *c, int i); int movy_char_get_style(const movy_char *c);
 ]]
 
 local function load_lib()
@@ -51,6 +54,14 @@ end
 function Database:joint(name) return C.movy_joint_find(self.ptr, name) + 1 end -- 1-based; 0 = absent
 function Database:joint_name(j) return ffi.string(C.movy_joint_name(self.ptr, j - 1)) end
 function Database:joint_parent(j) return C.movy_joint_parent(self.ptr, j - 1) + 1 end
+-- adds a movement style (models/styles/<Style>.gguf); returns its index (0 is the base motion, as in C)
+function Database:add_style(path)
+  local i = C.movy_db_add_style(self.ptr, path)
+  if i < 0 then error("movy: " .. ffi.string(C.movy_last_error()), 2) end
+  return i
+end
+function Database:styles() local o = {} for i = 0, C.movy_style_count(self.ptr) - 1 do o[#o + 1] = ffi.string(C.movy_style_name(self.ptr, i)) end return o end
+function Database:style(name) return C.movy_style_find(self.ptr, name) end
 
 local Character = {}; Character.__index = Character
 function M.Character(db, x, z, yaw, axes)
@@ -84,6 +95,8 @@ end
 function Character:root() C.movy_char_root(self.ptr, self.out); return self.out[0], self.out[1], self.out[2] end
 function Character:contacts() C.movy_char_contacts(self.ptr, self.out); return self.out[0], self.out[1], self.out[2], self.out[3] end
 function Character:speed() return C.movy_char_speed(self.ptr) end
+function Character:set_style(i) return C.movy_char_set_style(self.ptr, i) end
+function Character:style() return C.movy_char_get_style(self.ptr) end
 function Character:state() return C.movy_char_state(self.ptr) end
 
 return M
