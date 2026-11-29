@@ -360,7 +360,7 @@ export class HumanRig {
         const left = t[9].set(1, 0, 0).applyQuaternion(qW.spine_03), up = this.tmp[1].set(0, 1, 0).applyQuaternion(qW.spine_03), fw = this.tmp[2].set(0, 0, 1).applyQuaternion(qW.spine_03);
         const ua = el.clone().sub(sh).normalize(), ang = Math.atan2(ua.dot(fw), -ua.dot(up)), am = this.armMean || (this.armMean = {});
         am[sd] = am[sd] === undefined ? ang : am[sd] + (ang - am[sd]) * (1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.8));
-        const k = mv * (1 - grip), d = (this.posture.swing - 1) * (ang - am[sd]) * k;
+        const k = mv * (1 - grip), d = (this.posture.swing - 1) * (ang - am[sd]) * k + (this.posture.fwd || 0) * k * Math.PI / 180;
         const r1 = this.q2.setFromAxisAngle(left, -d);
         el = el.sub(sh).applyQuaternion(r1).add(sh); wr = wr.sub(sh).applyQuaternion(r1).add(sh); we = we.sub(sh).applyQuaternion(r1).add(sh);
         const r2 = this.q2.setFromAxisAngle(left, -this.posture.elbow * k * Math.PI / 180);

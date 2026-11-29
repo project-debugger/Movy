@@ -57,7 +57,14 @@ export class NeuralHuman {
     }
     if (opts.model) this.rig = new HumanRig(THREE, opts.model, this.root, this.ix, m.start_pose);
     // real recorded motion needs none of the posture help the network's stiff walk gets (lean, wider arm swing, bent elbows)
-    if (this.moves && this.rig) { this.rig.posture = { lean: 0, swing: 1, elbow: 0 }; this.rig.shrug = 0.8; } // (the database's shoulders are calibrated)
+    if (this.moves && this.rig) {
+      // measured against a real walker filmed from the side (the same pose tracker on both): the recorded arms swung
+      // half as far (28 against 56 degrees) and hung behind the body (5 forward / 23 back against 34 / 22), elbows
+      // bent more (29 against 16): swing x2.4 about its own average, 2 degrees forward, elbows 15 degrees straighter.
+      // Measured again after: swing 52 (32 forward / 20 back), elbows 20, 109 steps a minute (the walker 107), trunk and
+      // head as the walker's
+      this.rig.posture = { lean: 0, swing: 2.4, elbow: -15, fwd: 2 }; this.rig.shrug = 0.8; // (the database's shoulders are calibrated)
+    }
     else this.buildBody();
     this.reset(0, 0, 0);
   }

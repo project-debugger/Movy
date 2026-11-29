@@ -184,6 +184,11 @@ current pose + joint velocities ──────────────┘   
   pelvis ~5 degrees from standing): a straight stand, a curved, forward-tipped walk. Real people keep their standing
   spine walking, leaning ~2 degrees; running ~7 from the ankles with a straight back. The database turns each segment
   (hips to lower spine ... neck to head) of every clip to that, judged on its walking (or else running) frames.
+- **Against a filmed walker**: the same pose tracker (MediaPipe) run on a real man's casual walk filmed from the side and
+  on the character rendered from the side: the arms swung half as far (28 against 56 degrees) and hung behind the body
+  (5 forward / 23 back against 34 / 22), elbows bent more (29 against 16). The rig now swings the arms 2.4x about their
+  own average, 2 degrees forward, elbows 15 straighter: swing 52 (32 / 20), elbows 20, 109 steps a minute against the
+  walker's 107, trunk, head and hip bob as his.
 - **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
   frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5
   frames), is lightly smoothed (Gaussian, 1.2 frames; subject 104: 4), and any burst still jumping over 10 degrees is
