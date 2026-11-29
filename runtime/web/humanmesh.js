@@ -22,7 +22,7 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 
 // relaxed hand: curl (degrees) of the three joints of each finger; GRIP: how much more a runner's loosely closed
 // hand curls (blended in with speed)
-const CURL = { index: [14, 22, 12], middle: [18, 26, 14], ring: [22, 30, 16], pinky: [26, 32, 18], thumb: [4, 10, 8] };
+const CURL = { index: [24, 34, 18], middle: [28, 38, 20], ring: [32, 42, 22], pinky: [36, 44, 24], thumb: [8, 16, 12] }; // (a relaxed hand: the fingers curl more toward the little finger)
 const GRIP = { index: [30, 38, 22], middle: [34, 42, 24], ring: [36, 44, 26], pinky: [38, 44, 26], thumb: [10, 18, 10] };
 
 export class HumanRig {
@@ -479,6 +479,10 @@ export class HumanRig {
         if (i) { f2.z = nq; f2.w = nc; } else { f2.x = nq; f2.y = nc; }
       });
     }
+    // the same speed limit for the feet and toes (18 degrees a frame, 1080 a second: a running foot's swing peaks ~800):
+    // mid-air, at a blend between recordings or a bad recorded frame, a foot flicked up to ~50 degrees in one frame
+    { const aq = (this.armQ ||= {}), mx = (18 * Math.PI / 180) * (look?.dt ?? 1 / 60) * 60;
+      for (const n of ['foot_l', 'ball_l', 'foot_r', 'ball_r']) { if (aq[n]) { aq[n].rotateTowards(qW[n], mx); qW[n].copy(aq[n]); } else aq[n] = qW[n].clone(); } }
     this.fingers(W, look, grip);
     // hand spheres for the soft body (each mesh's own space; radius ~ a hand's half-thickness and then some)
     if (this.dents && this.handPts) for (const { mesh, hands } of this.dents) {

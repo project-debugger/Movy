@@ -214,6 +214,9 @@ current pose + joint velocities ──────────────┘   
   have a speed limit of 14 degrees a frame (840 a second; a sprinter's peaks ~500). Arm snaps over 10 degrees in a
   minute of random play: 435-614 -> 6-15; over 15: 0. Crouched, the arms angle a little forward and out (hands inside
   the legs 33-50% -> 0%).
+- **Feet without snaps**: the feet and toes get a speed limit too (18 degrees a frame); leg snaps over 10 degrees in a
+  minute of random play 60-176 -> 4-7, over 15: 0-1. Relaxed hands curl their fingers more (24-36 degrees at the
+  knuckles, more toward the little finger), as people's do.
 - **Camera**: eases toward where it is dragged (~0.08 s; first person ~0.03 s), and its look height follows the body.
 - **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
   frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5
@@ -245,6 +248,11 @@ current pose + joint velocities ──────────────┘   
 
 ### What keeps the motion smooth
 
+- **Dual-quaternion skinning (animals).** Linear blending of bone matrices loses volume where a joint bends or twists
+  (shoulders and hips pinch, a twisted limb thins like a sweet wrapper); the animals' skin shader blends the bones as
+  dual quaternions instead (rotation, dual part and scale per bone in a texture, refreshed before each draw), keeping
+  joints round, as current games do. A model whose bones scale unevenly keeps linear blending. Fur is never metal: a
+  material marked fully metallic without a metalness map (the cat's) rendered as a flat black silhouette.
 - **Carved turns (animals).** The direction an animal is asked to go turns at a limited rate, faster the slower it
   moves (3.5 rad/s standing or walking, ~2.2 at a trot, 1.6 at a gallop; big animals a little slower still), so a new direction
   is a curve. Asked for an instant reversal, the network braked, spun on stiff legs and only stepped again once it

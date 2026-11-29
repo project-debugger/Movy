@@ -160,6 +160,9 @@ export async function loadAnimalModel(THREE, key, fetchBuffer) {
   if (!cfg) return null;
   const buf = await fetchBuffer(`assets/models/${cfg.file}`);
   const gltf = await new GLTFLoader().parseAsync(buf, '');
+  // fur and skin are not metal: a material marked fully metallic with no metalness map (the cat's) reflects only its
+  // surroundings, and with none here it rendered as a flat black silhouette
+  gltf.scene.traverse((o) => { for (const m of o.isMesh ? [].concat(o.material) : []) if (m.metalness > 0.3 && !m.metalnessMap) m.metalness = 0; });
   return new AnimalModel(THREE, gltf, cfg);
 }
 
@@ -253,18 +256,74 @@ class AnimalBodyFX {
       tex.needsUpdate = true;
       const pv = model.pelvis, bi = bones.indexOf(pv) >= 0 ? bones.indexOf(pv) : 0;
       const k = new T.Vector3().setFromMatrixScale(bones[bi].matrixWorld.clone().multiply(o.skeleton.boneInverses[bi]).multiply(o.bindMatrix)).x;
-      const uni = { uMuscleTex: { value: tex }, uMuscleUnit: { value: 1 / Math.max(1e-9, k) } };
+      // dual-quaternion skinning (as in current games): linear blending of bone matrices loses volume where a joint bends
+      // or twists (shoulders and hips pinch, a twisted limb thins like a sweet wrapper); blending the bones as dual
+      // quaternions keeps them round. Per bone: rotation quaternion, dual part, uniform scale (3 texels), refreshed from
+      // the skeleton's bone matrices before each draw; a model whose bones scale unevenly keeps linear blending.
+      const nb = bones.length, dqData = new Float32Array(nb * 12), dqTex = new T.DataTexture(dqData, nb * 3, 1, T.RGBAFormat, T.FloatType);
+      const uni = { uMuscleTex: { value: tex }, uMuscleUnit: { value: 1 / Math.max(1e-9, k) }, uDQ: { value: dqTex }, uUseDQ: { value: globalThis.MOVY_NO_DQS ? 0 : 1 } };
+      const mm = new T.Matrix4(), qq = new T.Quaternion(), c0 = new T.Vector3(), c1 = new T.Vector3(), c2 = new T.Vector3();
+      o.onBeforeRender = () => {
+        const bm = o.skeleton.boneMatrices; if (!bm) return; let uneven = 0;
+        for (let b = 0; b < nb; b++) {
+          const e = b * 16; c0.set(bm[e], bm[e + 1], bm[e + 2]); c1.set(bm[e + 4], bm[e + 5], bm[e + 6]); c2.set(bm[e + 8], bm[e + 9], bm[e + 10]);
+          const sx = c0.length(), sy = c1.length(), sz = c2.length(), sc = (sx + sy + sz) / 3 || 1; uneven = Math.max(uneven, Math.abs(sx - sy) / sc, Math.abs(sx - sz) / sc);
+          mm.set(c0.x / sc, c1.x / sc, c2.x / sc, 0, c0.y / sc, c1.y / sc, c2.y / sc, 0, c0.z / sc, c1.z / sc, c2.z / sc, 0, 0, 0, 0, 1); qq.setFromRotationMatrix(mm);
+          const tx = bm[e + 12], ty = bm[e + 13], tz = bm[e + 14], o2 = b * 12;
+          dqData[o2] = qq.x; dqData[o2 + 1] = qq.y; dqData[o2 + 2] = qq.z; dqData[o2 + 3] = qq.w;
+          dqData[o2 + 4] = 0.5 * (tx * qq.w + ty * qq.z - tz * qq.y); dqData[o2 + 5] = 0.5 * (-tx * qq.z + ty * qq.w + tz * qq.x);
+          dqData[o2 + 6] = 0.5 * (tx * qq.y - ty * qq.x + tz * qq.w); dqData[o2 + 7] = -0.5 * (tx * qq.x + ty * qq.y + tz * qq.z);
+          dqData[o2 + 8] = sc;
+        }
+        uni.uUseDQ.value = globalThis.MOVY_NO_DQS || uneven > 0.02 ? 0 : 1; dqTex.needsUpdate = true;
+      };
       for (const mat of [].concat(o.material)) {
         mat.onBeforeCompile = (sh) => {
           Object.assign(sh.uniforms, uni);
-          sh.vertexShader = 'uniform sampler2D uMuscleTex;\nuniform float uMuscleUnit;\nattribute vec2 aMuscle;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+          const DQ = `#ifdef USE_SKINNING
+            vec4 dq_q = vec4(0.0), dq_d = vec4(0.0); float dq_s = 0.0;
+            if (uUseDQ > 0.5) {
+              ivec4 bi = ivec4(skinIndex) * 3; vec4 q0 = texelFetch(uDQ, ivec2(bi.x, 0), 0);
+              for (int k = 0; k < 4; k++) {
+                int b = bi[k]; float w = skinWeight[k]; vec4 q = texelFetch(uDQ, ivec2(b, 0), 0), d = texelFetch(uDQ, ivec2(b + 1, 0), 0);
+                if (dot(q, q0) < 0.0) { q = -q; d = -d; }
+                dq_q += q * w; dq_d += d * w; dq_s += texelFetch(uDQ, ivec2(b + 2, 0), 0).x * w;
+              }
+              float l = length(dq_q); dq_q /= l; dq_d /= l;
+            }
+          #endif`;
+          sh.vertexShader = 'uniform sampler2D uMuscleTex;\nuniform float uMuscleUnit;\nuniform sampler2D uDQ;\nuniform float uUseDQ;\nattribute vec2 aMuscle;\n' + sh.vertexShader
+            .replace('#include <skinnormal_vertex>', `${DQ}
+          #ifdef USE_SKINNING
+            if (uUseDQ > 0.5) { vec3 n = (bindMatrix * vec4(objectNormal, 0.0)).xyz; n += 2.0 * cross(dq_q.xyz, cross(dq_q.xyz, n) + dq_q.w * n); objectNormal = normalize((bindMatrixInverse * vec4(n, 0.0)).xyz);
+              #ifdef USE_TANGENT
+              vec3 tg = (bindMatrix * vec4(objectTangent, 0.0)).xyz; tg += 2.0 * cross(dq_q.xyz, cross(dq_q.xyz, tg) + dq_q.w * tg); objectTangent = normalize((bindMatrixInverse * vec4(tg, 0.0)).xyz);
+              #endif
+            } else {
+          #endif
+          #include <skinnormal_vertex>
+          #ifdef USE_SKINNING
+            }
+          #endif`)
+            .replace('#include <skinning_vertex>', `#ifdef USE_SKINNING
+            if (uUseDQ > 0.5) {
+              vec3 p = (bindMatrix * vec4(transformed, 1.0)).xyz * dq_s;
+              p += 2.0 * cross(dq_q.xyz, cross(dq_q.xyz, p) + dq_q.w * p) + 2.0 * (dq_q.w * dq_d.xyz - dq_d.w * dq_q.xyz + cross(dq_q.xyz, dq_d.xyz));
+              transformed = (bindMatrixInverse * vec4(p, 1.0)).xyz;
+            } else {
+          #endif
+          #include <skinning_vertex>
+          #ifdef USE_SKINNING
+            }
+          #endif`)
+            .replace('#include <begin_vertex>', `#include <begin_vertex>
           #ifdef USE_SKINNING
           { vec4 a = texelFetch(uMuscleTex, ivec2(int(skinIndex.x), 0), 0) * skinWeight.x + texelFetch(uMuscleTex, ivec2(int(skinIndex.y), 0), 0) * skinWeight.y
                    + texelFetch(uMuscleTex, ivec2(int(skinIndex.z), 0), 0) * skinWeight.z + texelFetch(uMuscleTex, ivec2(int(skinIndex.w), 0), 0) * skinWeight.w;
             transformed += normal * (a.r * aMuscle.x + a.g * aMuscle.y) * uMuscleUnit; }
           #endif`);
         };
-        mat.customProgramCacheKey = () => 'animal-body-fx-2';
+        mat.customProgramCacheKey = () => 'animal-body-fx-4-dqs';
         mat.needsUpdate = true;
       }
       this.meshes.push({ data, tex, owner });
