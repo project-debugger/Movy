@@ -218,13 +218,19 @@ export class NeuralHuman {
       }
       // a jump: the best-matching wind-up among the jump recordings (standing, forward and running jumps: the wanted
       // path picks which); otherwise frames of the wanted kind
-      const [bf, bm, bc] = jump ? M.searchVaried(q, JUMP, () => this.rnd()) : M.search(q, [mm.f, mm.mir], want);
+      // (walking never picks frames about to run: the first steps of a run from standing; jogging never those about to
+      // sprint)
+      const maxFut = { walk: 2.0, crouch: 1.7, jog: 3.6 }[this.gait] ?? Infinity;
+      const [bf, bm, bc] = jump ? M.searchVaried(q, JUMP, () => this.rnd()) : M.search(q, [mm.f, mm.mir], want, maxFut);
       // only move when the match is clearly better than playing on (every move is a blend; most searches should keep
       // the recording going), or when the recording is about to end or is of the wrong kind (crouched when standing up,
       // and back; a jump's recording plays on after landing for as long as it suits)
-      const kind = M.tag[mm.f], fits = kind === want || (kind === JUMP && want === LOCO);
+      const kind = M.tag[mm.f], fits = (kind === want || (kind === JUMP && want === LOCO)) && M.futMax[mm.f] <= maxFut;
       const cur = M.ok[mm.f] && fits && !jump ? M.costOf(q, mm.f, mm.mir) : Infinity;
-      if (bf >= 0 && (jump || bc < cur * 0.85 - 0.05 || cur === Infinity)) {
+      // (and at most one move every 0.2 s unless it must: moving again while the last blend still ran stacked blends,
+      // the arms whipping up to ~40 degrees in a frame as the stick swept round)
+      if (bf >= 0 && (jump || cur === Infinity || (bc < cur * 0.85 - 0.05 && this.clock - (mm.lastSwitch ?? -1) >= 0.2))) {
+        mm.lastSwitch = this.clock;
         // inertialization: carry the old pose's offset from the new one, and its velocity, and let both decay (over
         // ~0.1 s; 0.2 s crouching down or standing up: the hips move up to 12 cm)
         const nw = M.pose(bf, bm, mm.tmp), nx = M.pose(Math.min(bf + 1, M.clipEnd[bf]), bm, mm.tmp2);
@@ -296,9 +302,15 @@ export class NeuralHuman {
     // into the thighs)
     for (const S of ['Left', 'Right']) {
       const sh = ix[`${S}Shoulder`] * 3, sy = out[sh + 1], sz = out[sh + 2];
+      // (and a little forward and out, as people crouch: hanging straight down the hands sat on top of the thighs)
+      const fa = 18 * w * Math.PI / 180, oa = 12 * w * Math.PI / 180 * (S === 'Left' ? 1 : -1);
+      const c2 = Math.cos(fa), s2 = Math.sin(fa), c3 = Math.cos(oa), s3 = Math.sin(oa), sx = out[sh];
       for (const n of ['Elbow', 'Wrist', 'WristEnd']) {
-        const j = ix[`${S}${n}`] * 3, y = out[j + 1] - sy, z = out[j + 2] - sz;
-        out[j + 1] = sy + y * c + z * sn; out[j + 2] = sz + z * c - y * sn;
+        const j = ix[`${S}${n}`] * 3; let y = out[j + 1] - sy, z = out[j + 2] - sz, x = out[j] - sx;
+        [y, z] = [y * c + z * sn, z * c - y * sn];            // undo the torso's tip
+        [y, z] = [y * c2 - z * s2, z * c2 + y * s2];          // forward
+        [x, y] = [x * c3 - y * s3, y * c3 + x * s3];          // out (body x: left)
+        out[j] = sx + x; out[j + 1] = sy + y; out[j + 2] = sz + z;
       }
     }
     return out;

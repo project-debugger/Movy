@@ -205,6 +205,16 @@ current pose + joint velocities ──────────────┘   
 - **A living spine**: the shoulders counter-rotate against the hips 1.6x the recordings (chest twist walking 16.5 ->
   23.5 degrees), and on an underdamped spring (~2.2 Hz) the chest leans into speeding up and slowing down (forward /
   back lean in jogging starts and stops 20 -> 28 degrees) and into turns, more at speed.
+- **Starting to walk**: each frame of the database knows the top speed its recording reaches in the next 1.5 s, and
+  walking never matches frames about to run (the first steps of a run from standing fit a standstill well: the
+  character surged to 2 m/s and slowed back to a walk); jogging never those about to sprint.
+- **Arms without snaps**: the walking arm swing is widened from a smoothed copy of the arm's angle (widening the raw
+  angle widened every wobble and blend with it), the elbow's bend direction eases over 0.05 s (a nearly straight
+  elbow's own is noise), the arms', hands' and head's recorded directions are cleaned like the feet, and the arm bones
+  have a speed limit of 14 degrees a frame (840 a second; a sprinter's peaks ~500). Arm snaps over 10 degrees in a
+  minute of random play: 435-614 -> 6-15; over 15: 0. Crouched, the arms angle a little forward and out (hands inside
+  the legs 33-50% -> 0%).
+- **Camera**: eases toward where it is dragged (~0.08 s; first person ~0.03 s), and its look height follows the body.
 - **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
   frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5
   frames), is lightly smoothed (Gaussian, 1.2 frames; subject 104: 4), and any burst still jumping over 10 degrees is

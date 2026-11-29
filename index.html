@@ -143,7 +143,7 @@ function command() {
   if (keys.has('ShiftLeft') || keys.has('ShiftRight')) gait = animal?.isHuman ? 'jog' : 'sprint';
   if (animal?.isHuman && keys.has('KeyR')) gait = 'sprint';
   if (animal?.isHuman && (keys.has('KeyX') || touchState.crouch)) gait = 'crouch';
-  const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw); // camera-relative: forward (fx, fz), right (-fz, fx)
+  const fx = -Math.sin(camS.yaw ?? cam.yaw), fz = -Math.cos(camS.yaw ?? cam.yaw); // camera-relative (as shown): forward (fx, fz), right (-fz, fx)
   const action = pending; pending = null;
   const face = keys.has('KeyC') || (animal?.isHuman && (touchState.strafe || cam.fp)) ? [fx, fz] : null; // strafe (and first person): keep facing where the camera looks
   return { move: [-fz * ix + fx * iy, fx * ix + fz * iy], gait, action, face };
@@ -207,6 +207,9 @@ function setFP(on) {
   camera.near = cam.fp ? 0.03 : 0.05; camera.fov = cam.fp ? 70 : 45; camera.updateProjectionMatrix(); // (a first-person game's wider view)
 }
 const eyeF = { y: null };
+// the camera eases toward where it is dragged (orbit ~0.08 s, first person ~0.03 s: aiming stays quick) and its look
+// height follows the body (lower crouched, a soft lift on a jump), so nothing about it snaps
+const camS = { yaw: null, pitch: null, dist: null, fpPitch: null, h: null };
 // ---- loop
 let last = performance.now(), cost = 0; const camF = { who: null };
 renderer.setAnimationLoop((now) => {
@@ -223,17 +226,22 @@ renderer.setAnimationLoop((now) => {
       for (const [p, v, g, tp, tv] of [['x', 'vx', 'gx', tx, camF.tvx], ['z', 'vz', 'gz', tz, camF.tvz]]) {
         const j0 = camF[p] - (camF[g] ?? tp), j1 = camF[v] - tv + j0 * w; camF[p] = tp + (j0 + j1 * dt) * e; camF[v] = tv + (camF[v] - tv - j1 * w * dt) * e; camF[g] = tp;
       } }
-    const x = camF.x, z = camF.z, size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = cam.look ?? (animal.isHuman ? 1.0 : size * 0.7);
+    { const k = 1 - Math.exp(-dt / (cam.fp ? 0.03 : 0.08)), e = (a, b) => a == null ? b : a + (b - a) * k;
+      camS.yaw = camS.yaw == null ? cam.yaw : camS.yaw + Math.atan2(Math.sin(cam.yaw - camS.yaw), Math.cos(cam.yaw - camS.yaw)) * k;
+      camS.pitch = e(camS.pitch, cam.pitch); camS.dist = e(camS.dist, cam.dist); camS.fpPitch = e(camS.fpPitch, cam.fpPitch);
+      const hips = animal.isHuman && animal.world ? animal.world[animal.ix.Hips * 3 + 1] : null, h0 = cam.look ?? (animal.isHuman ? 1.0 + (hips != null ? (hips - 0.99) * 0.6 : 0) : (animal.size || 0.6) * 0.7);
+      camS.h = camS.h == null ? h0 : camS.h + (h0 - camS.h) * (1 - Math.exp(-dt / 0.25)); }
+    const x = camF.x, z = camF.z, size = animal.size || 0.6, d = (1.6 + size * 4.2) * camS.dist, h = camS.h;
     if (cam.fp && animal.rig) {
       // eyes: above and in front of the head bone (its base), the bob of each step mostly smoothed out (a real head
       // stays steadier than the body; most first-person games keep only a trace of it)
-      animal.aim = cam.fpPitch;
-      const hp = animal.rig.b.head.getWorldPosition(new THREE.Vector3()), fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw);
+      animal.aim = camS.fpPitch;
+      const hp = animal.rig.b.head.getWorldPosition(new THREE.Vector3()), fx = -Math.sin(camS.yaw), fz = -Math.cos(camS.yaw);
       const ey = hp.y + 0.09; eyeF.y = eyeF.y == null ? ey : eyeF.y + (ey - eyeF.y) * (1 - Math.exp(-dt / 0.12));
       camera.position.set(hp.x + fx * 0.07, eyeF.y, hp.z + fz * 0.07);
-      camera.lookAt(camera.position.x + fx * Math.cos(cam.fpPitch), eyeF.y - Math.sin(cam.fpPitch), camera.position.z + fz * Math.cos(cam.fpPitch));
+      camera.lookAt(camera.position.x + fx * Math.cos(camS.fpPitch), eyeF.y - Math.sin(camS.fpPitch), camera.position.z + fz * Math.cos(camS.fpPitch));
     } else {
-      camera.position.set(x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * d, h + Math.sin(cam.pitch) * d, z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * d);
+      camera.position.set(x + Math.sin(camS.yaw) * Math.cos(camS.pitch) * d, h + Math.sin(camS.pitch) * d, z + Math.cos(camS.yaw) * Math.cos(camS.pitch) * d);
       camera.lookAt(x, h, z);
     }
     sun.position.set(x + 6, 10, z + 4); sun.target.position.set(x, 0, z);

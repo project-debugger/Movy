@@ -188,7 +188,7 @@ export class HumanRig {
   // forget the frame-to-frame state (foot and toe side axes, knee directions, finger springs): after a teleport
   resetState() {
     for (const k of Object.keys(this.sideMem || {})) delete this.sideMem[k];
-    this.toeFwd = {}; this.toeSide = {}; this.kneeS = {}; this.toeW = { l: 1, r: 1 }; this.fState = null;
+    this.toeFwd = {}; this.toeSide = {}; this.kneeS = {}; this.elbowS = {}; this.armS = {}; this.armMean = {}; this.colQ = {}; this.armQ = {}; this.toeW = { l: 1, r: 1 }; this.fState = null;
   }
   // Fingers (3 joints each, thumbs included): the relaxed curl, closing loosely with effort (running), and alive: they
   // trail the hand's swing as real ones do (a hand swinging forward flicks them open a little, slowing it lets them
@@ -406,7 +406,10 @@ export class HumanRig {
       // straight they looked stiff
       if (mv > 0 || (look?.runArms && grip > 0)) {
         const left = t[9].set(1, 0, 0).applyQuaternion(qW.spine_03), up = this.tmp[1].set(0, 1, 0).applyQuaternion(qW.spine_03), fw = this.tmp[2].set(0, 0, 1).applyQuaternion(qW.spine_03);
-        const ua = el.clone().sub(sh).normalize(), ang = Math.atan2(ua.dot(fw), -ua.dot(up)), am = this.armMean || (this.armMean = {});
+        const ua = el.clone().sub(sh).normalize(), ang0 = Math.atan2(ua.dot(fw), -ua.dot(up)), am = this.armMean || (this.armMean = {}), as = this.armS || (this.armS = {});
+        // (the swing is widened from a smoothed copy of the arm's angle, ~0.06 s: widening the raw angle widened every
+        // frame-to-frame wobble and every blend between recordings with it, up to ~60 degrees of hand snap in a frame)
+        as[sd] = as[sd] === undefined ? ang0 : as[sd] + (ang0 - as[sd]) * (1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.06)); const ang = as[sd];
         am[sd] = am[sd] === undefined ? ang : am[sd] + (ang - am[sd]) * (1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.8));
         const k = mv * (1 - grip);
         let d = (this.posture.swing - 1) * (ang - am[sd]) * k + (this.posture.fwd || 0) * k * Math.PI / 180;
@@ -419,31 +422,42 @@ export class HumanRig {
         const r2 = this.q2.setFromAxisAngle(left, -this.posture.elbow * k * Math.PI / 180);
         wr = wr.sub(el).applyQuaternion(r2).add(el); we = we.sub(el).applyQuaternion(r2).add(el);
       }
-      // the hand, wrist and elbow stay out of the body (a wider arm swing, a deep crouch, a turn: the hands went through
-      // the hips and thighs); the hand's push is shared by the wrist so the forearm swings out as a whole
+      // the hand stays out of the body (a wider arm swing, a deep crouch, a turn: the hands went through the hips and
+      // thighs): if the character's own hand (its arm bones are not the recording's lengths) would be inside, the whole
+      // arm turns out about the shoulder just far enough, keeping its shape; that turn eases in and out over ~0.05 s (as
+      // a hard push it switched on and off from frame to frame: the arms snapped)
       if (this.colR && !globalThis.MOVY_NO_COLLIDE) {
-        const pe = this.pushOut(el, G, 0.045);
-        const w0 = wr.clone(); this.pushOut(wr, G, 0.04); const dw = wr.clone().sub(w0);
-        we.add(dw); const e0 = we.clone(); this.pushOut(we, G, 0.035); const dh = we.clone().sub(e0); wr.addScaledVector(dh, 0.6);
-        this.clip = (this.clip || 0) + (pe > 0 || dw.lengthSq() > 0 || dh.lengthSq() > 0 ? 1 : 0);
-        // then the character's own hand (its arm bones are not the recording's lengths): if it would still be inside,
-        // the whole arm turns out about the shoulder just far enough, keeping its shape
         const al = this.armLen || (this.armLen = Object.fromEntries(['l', 'r'].map((x) => [x, [this.head[`lowerarm_${x}`].distanceTo(this.head[`upperarm_${x}`]), this.head[`hand_${x}`].distanceTo(this.head[`lowerarm_${x}`]), this.head[`middle_01_${x}`] ? this.head[`middle_01_${x}`].distanceTo(this.head[`hand_${x}`]) : 0.09]])));
-        for (let it = 0; it < 2; it++) {
-          const du = el.clone().sub(sh).normalize(), df = wr.clone().sub(el).normalize(), dh2 = we.clone().sub(wr).normalize(), [lu, lf, lh] = al[sd];
+        const target = new T.Quaternion(), e1 = el.clone(), w1 = wr.clone(), h1 = we.clone();
+        for (let it = 0; it < 3; it++) {
+          const du = e1.clone().sub(sh).normalize(), df = w1.clone().sub(e1).normalize(), dh2 = h1.clone().sub(w1).normalize(), [lu, lf, lh] = al[sd];
           const hc = sh.clone().addScaledVector(du, lu).addScaledVector(df, lf).addScaledVector(dh2, lh * 0.6), hp = hc.clone();
-          if (!(this.pushOut(hp, G, 0.035) > 0)) break;
-          const r = this.q2.setFromUnitVectors(hc.sub(sh).normalize(), hp.sub(sh).normalize());
-          el = el.sub(sh).applyQuaternion(r).add(sh); wr = wr.sub(sh).applyQuaternion(r).add(sh); we = we.sub(sh).applyQuaternion(r).add(sh);
+          const ec = sh.clone().addScaledVector(du, lu), ep = ec.clone(), pushH = this.pushOut(hp, G, 0.035), pushE = this.pushOut(ep, G, 0.045);
+          if (!(pushH > 0) && !(pushE > 0)) break;
+          const r = pushH >= pushE ? this.q2.setFromUnitVectors(hc.sub(sh).normalize(), hp.sub(sh).normalize()) : this.q2.setFromUnitVectors(ec.sub(sh).normalize(), ep.sub(sh).normalize());
+          target.premultiply(r); for (const v of [e1, w1, h1]) v.sub(sh).applyQuaternion(r).add(sh);
         }
+        const cq = (this.colQ ||= {}); cq[sd] = cq[sd] || new T.Quaternion();
+        cq[sd].slerp(target, 1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.05));
+        // (never less than what keeps the hand out: easing out is free, easing in may not lag into the body)
+        const use = cq[sd].angleTo(new T.Quaternion()) < target.angleTo(new T.Quaternion()) * 0.85 ? cq[sd].copy(target).slerp(cq[sd], 0.15) : cq[sd];
+        for (const v of [el, wr, we]) v.sub(sh).applyQuaternion(use).add(sh);
       }
       (this.handPts ||= {})[sd] = wr.clone().lerp(we, 0.55);
-      const elbowDir = this.bend(sh, el, wr, back, t[6]);
+      // the elbow's bend direction eases over ~0.05 s (a nearly straight elbow's own direction is noise: the forearm
+      // and upper arm flipped round it)
+      const ebRaw = this.bend(sh, el, wr, back, t[6]), es = (this.elbowS ||= {});
+      const elbowDir = es[sd] ? es[sd].lerp(ebRaw, 1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.05)).normalize() : (es[sd] = ebRaw.clone());
       this.dir(`upperarm_${sd}`, el.clone().sub(sh), elbowDir, qW[`upperarm_${sd}`]);
       this.dir(`lowerarm_${sd}`, wr.clone().sub(el), elbowDir, qW[`lowerarm_${sd}`]);
       // the wrist stays mostly in line with the forearm: the recorded hand points are noisy (flopping hands)
       const fore = wr.clone().sub(el).normalize(), hand = we.clone().sub(wr).normalize();
       this.dir(`hand_${sd}`, fore.lerp(hand, this.wrist), elbowDir, qW[`hand_${sd}`]);
+      // a speed limit on the arm bones (14 degrees a frame at 60 Hz, 840 a second: faster than any real arm swing, a
+      // sprinter's peaks ~500): what is left of the recordings' glitches and of blends between them can no longer flick
+      // an arm or a hand in a single frame
+      { const aq = (this.armQ ||= {}), mx = (14 * Math.PI / 180) * (look?.dt ?? 1 / 60) * 60;
+        for (const n of [`upperarm_${sd}`, `lowerarm_${sd}`, `hand_${sd}`]) { if (aq[n]) { aq[n].rotateTowards(qW[n], mx); qW[n].copy(aq[n]); } else aq[n] = qW[n].clone(); } }
     }
     // muscles: biceps by elbow bend (a little more with effort), forearm by grip; eased so they swell and relax over
     // ~0.1 s like real muscle rather than following every frame

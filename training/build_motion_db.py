@@ -197,8 +197,15 @@ def main() -> int:
         # toe tip) loses its one-frame spikes (median of 5 frames) and is lightly smoothed (Gaussian, 1.2 frames), each
         # bone keeping its length; ankles, and so steps and contacts, untouched
         L = L.copy()
+        # (and the same for the arms, hands and head: their markers glitch too - a hand flipping 100 degrees for a frame
+        # in a sprint - each segment's direction cleaned in turn from the body outward)
+        segs = [("Neck", "Head", ["Head", "HeadEnd"]), ("Head", "HeadEnd", ["HeadEnd"])]
         for side in ("Left", "Right"):
-            for a_, b_, rest in ((f"{side}Ankle", f"{side}Toe", [f"{side}Toe", f"{side}ToeEnd"]), (f"{side}Toe", f"{side}ToeEnd", [f"{side}ToeEnd"])):
+            segs += [(f"{side}Ankle", f"{side}Toe", [f"{side}Toe", f"{side}ToeEnd"]), (f"{side}Toe", f"{side}ToeEnd", [f"{side}ToeEnd"]),
+                     (f"{side}Shoulder", f"{side}Elbow", [f"{side}Elbow", f"{side}Wrist", f"{side}WristEnd"]),
+                     (f"{side}Elbow", f"{side}Wrist", [f"{side}Wrist", f"{side}WristEnd"]), (f"{side}Wrist", f"{side}WristEnd", [f"{side}WristEnd"])]
+        for a_, b_, rest in segs:
+            if True:
                 v = L[:, ix[b_]] - L[:, ix[a_]]; ln = np.linalg.norm(v, axis=1, keepdims=True)
                 u = v / np.maximum(ln, 1e-6)
                 # (CMU subject 104's foot markers jitter throughout, spikes of 9-28 degrees several frames long: twice)

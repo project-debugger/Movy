@@ -43,10 +43,18 @@ export class MotionDB {
   // walking; JUMP the jump recordings. A jump is only ever entered at its wind-up (this.jumpStart: from 0.47 s to 0.17 s
   // before take-off), and this.landOf[f] gives the frame its feet touch down again. (Older databases: all LOCO.)
   buildTags() {
-    const F = this.F, m = this.db.meta, L = new Float32Array(this.P * 3), hip = this.ix.Hips, hy = new Float32Array(F);
+    const F = this.F, m = this.db.meta, L = new Float32Array(this.P * 3), hip = this.ix.Hips, hy = new Float32Array(F), fps = m.fps;
     for (let f = 0; f < F; f++) { this.pose(f, 0, L); hy[f] = L[hip * 3 + 1]; }
     const stand = hy[m.clips[Math.max(0, this.idleClip)][0]] || 0.99;
     this.tag = new Uint8Array(F); this.jumpStart = new Uint8Array(F); this.landOf = new Int32Array(F).fill(-1);
+    // the top speed each frame's recording reaches over the next 1.5 s (m/s, smoothed over 1/6 s): a walk must not be
+    // matched to the first steps of a run (they fit a standstill well; the character surged to 2 m/s and slowed again)
+    const sp = new Float32Array(F); this.futMax = new Float32Array(F);
+    for (let f = 0; f < F; f++) { const [dx, dz] = this.rootDelta(f, false); sp[f] = Math.hypot(dx, dz) * fps; }
+    for (const [s0, n] of m.clips) {
+      const sm = new Float32Array(n); for (let i = 0; i < n; i++) { let a = 0, k = 0; for (let j = Math.max(0, i - 5); j <= Math.min(n - 1, i + 5); j++) { a += sp[s0 + j]; k++; } sm[i] = a / k; }
+      for (let i = 0; i < n; i++) { let mx = 0; for (let j = i; j <= Math.min(n - 1, i + 90); j++) mx = Math.max(mx, sm[j]); this.futMax[s0 + i] = mx; }
+    }
     m.clips.forEach(([s, n, , kind = 'loco']) => {
       if (kind === 'crouch') this.tag.fill(CROUCH, s, s + n);
       else if (kind === 'jump') {
@@ -146,7 +154,8 @@ export class MotionDB {
   // ban: [frame, mirrored] currently playing: the frames just behind and ahead of it in its own recording are not
   // candidates (jumping back a few frames again and again made a recording loop on the spot)
   // want: LOCO or CROUCH (frames of that kind) or JUMP (jump wind-ups only)
-  search(q, ban = null, want = LOCO) {
+  // maxFut: only frames whose recording stays below this speed for the next 1.5 s (see futMax)
+  search(q, ban = null, want = LOCO, maxFut = Infinity) {
     const D_ = D, qn = this.qn || (this.qn = new Float32Array(D_)), feat = this.feat, ok = this.ok;
     const allow = want === JUMP ? this.jumpStart : this.tag, wv = want === JUMP ? 1 : want;
     for (let d = 0; d < D_; d++) qn[d] = (q[d] - this.mean[d]) * this.scale[d];
@@ -154,7 +163,7 @@ export class MotionDB {
     if (ban) { const c = this.db.meta.clips[this.clipOf[ban[0]]]; lo = Math.max(c[0], ban[0] - 45); hi = Math.min(c[0] + c[1] - 1, ban[0] + 15); bm = ban[1]; }
     for (let e = 0, n = this.F * 2; e < n; e++) {
       const f = e >> 1;
-      if (!ok[f] || allow[f] !== wv || ((e & 1) === bm && f >= lo && f <= hi)) continue;
+      if (!ok[f] || allow[f] !== wv || this.futMax[f] > maxFut || ((e & 1) === bm && f >= lo && f <= hi)) continue;
       let c = 0; const o = e * D_;
       for (let d = 0; d < D_ && c < bc; d++) { const t = feat[o + d] - qn[d]; c += t * t; }
       if (c < bc) { bc = c; best = e; }
