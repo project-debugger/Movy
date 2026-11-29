@@ -161,7 +161,7 @@ export class NeuralHuman {
   desired() {
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1])), g = this.gait || c.gait;
     const face = c.face && Math.hypot(c.face[0], c.face[1]) > 1e-3 ? Math.atan2(c.face[0], c.face[1]) : null;
-    if (mag < 0.05) return { v: [0, 0], yaw: face ?? this.faceYaw, moving: false };
+    if (mag < 0.05) { this.aimYaw = 0; return { v: [0, 0], yaw: face ?? this.faceYaw, moving: false }; }
     let sp = g === 'walk' || g === 'crouch' ? Math.max(this.speeds.crouch, (this.speeds[g] ?? this.speeds.walk) * Math.max(0.7, mag))
       : (this.speeds[g] ?? this.speeds.walk) * (mag > 0.6 ? 1 : 0.6);
     let dir = Math.atan2(c.move[0], c.move[1]);
@@ -175,7 +175,7 @@ export class NeuralHuman {
     }
     // running, the path's direction turns at a limited rate (runTurn rad/s: at 3.5 m/s a curve of ~1.2 m radius), as a
     // runner curves through a turn; asked to turn on the spot at speed the network loses its run
-    if ((g === 'run' || g === 'jog' || g === 'sprint') && this.runTurn && !face) {
+    if ((g === 'run' || g === 'jog' || g === 'sprint') && this.runTurn && face === null) {
       const cur = this.runDir ?? this.yaw, d = wrapA(dir - cur), mx = this.runTurn * (this.dtStep || 1 / 60);
       dir = cur + clamp(d, -mx, mx); this.runDir = dir;
     } else this.runDir = undefined;
@@ -192,7 +192,7 @@ export class NeuralHuman {
     this.mm = { f: c0[0] + 30, mir: 0, t: 1, off: new Float32Array(P * 3), offV: new Float32Array(P * 3), out: new Float32Array(P * 3), outV: new Float32Array(P * 3),
       sim: { x: this.pos[0], z: this.pos[1], vx: 0, vz: 0, ax: 0, az: 0, yaw: this.yaw }, q: new Float32Array(MM_D), lastV: [0, 0], lastYaw: this.yaw, tmp: new Float32Array(P * 3), tmp2: new Float32Array(P * 3),
       hl: 0.1, lock: null, rv: [0, 0] };
-    this.act = null; this.canCrouch = M.tag.includes(CROUCH);
+    this.act = null; this.canCrouch = M.tag.includes(CROUCH); this.hipT = null;
     M.pose(this.mm.f, 0, this.mm.out); this.pose = Float32Array.from(this.mm.out);
     const c = M.contacts(this.mm.f, 0); this.contacts = c.map(Number);
   }
@@ -285,7 +285,7 @@ export class NeuralHuman {
       if (d > 1e-6) { out[j * 3] = out[p * 3] + ax / d * L; out[j * 3 + 1] = out[p * 3 + 1] + ay / d * L; out[j * 3 + 2] = out[p * 3 + 2] + az / d * L; }
     }
     for (let i = 0; i < P * 3; i++) mm.outV[i] = (out[i] - mm.out[i]) / dt;
-    mm.out = out; this.pose = this.crouchDeep(out, M.tag[mm.f] === CROUCH, dt);
+    mm.out = out; this.pose = this.gaitTone(this.crouchDeep(out, M.tag[mm.f] === CROUCH, dt), dt);
     this.contacts = M.contacts(mm.f, mm.mir).map(Number);
     for (let k = 0; k < 4; k++) this.cS[k] += (this.contacts[k] - this.cS[k]) * (1 - Math.exp(-dt / 0.03));
     this.rootVel = [(this.pos[0] - ox) / dt, (this.pos[1] - oz) / dt]; this.speed = Math.hypot(this.rootVel[0], this.rootVel[1]);
@@ -297,6 +297,26 @@ export class NeuralHuman {
   // crouched the hips sink a further crouchDrop (m) and the torso tips crouchLean (degrees) forward about them, eased in
   // and out over ~0.2 s; the feet stay where they are and the leg solver bends the knees to reach them. (The pose that
   // is matched against stays the recorded one: this layer only changes what is drawn.)
+  // A man's walk, not a catwalk: measured on the character, the recordings' pelvis turned ~11 degrees and dropped ~11
+  // side to side each stride (front-view tracking of a filmed man: his hips tilt ~6); gait-lab norms for men are ~7-8
+  // degrees of pelvic turn and ~6 of tilt, women's ~11 and ~9. Swivelling, dropping hips read as a sway. The hip joints
+  // turn back about their midpoint by a share of their swing about its slow mean (hipYawKeep / hipRollKeep of it kept,
+  // the correction at most a few degrees so a pelvis leading a quick turn is left alone); the chest above keeps its own
+  // turn (so the shoulders counter-rotate a little more against the hips, as men's do), the legs follow through the leg
+  // solver, the feet stay where they land. (Draw-only, like crouchDeep: matching sees the recording.)
+  gaitTone(pose, dt) {
+    const ix = this.ix, lh = ix.LeftHip * 3, rh = ix.RightHip * 3, out = pose === this.mm?.out ? Float32Array.from(pose) : pose;
+    const mx = (out[lh] + out[rh]) / 2, my = (out[lh + 1] + out[rh + 1]) / 2, mz = (out[lh + 2] + out[rh + 2]) / 2;
+    const vx = out[lh] - mx, vy = out[lh + 1] - my, vz = out[lh + 2] - mz, len = Math.hypot(vx, vy, vz);
+    const yaw = Math.atan2(vz, vx), roll = Math.atan2(vy, Math.hypot(vx, vz));
+    const g = this.hipT || (this.hipT = { yaw, roll }), k = 1 - Math.exp(-dt / 0.6);
+    g.yaw += (yaw - g.yaw) * k; g.roll += (roll - g.roll) * k;
+    const lim = (x, m) => m * Math.tanh(x / m), D = Math.PI / 180;
+    const ny = yaw - lim((1 - (this.hipYawKeep ?? 0.6)) * (yaw - g.yaw), 4 * D), nr = roll - lim((1 - (this.hipRollKeep ?? 0.75)) * (roll - g.roll), 5 * D);
+    const ux = Math.cos(nr) * Math.cos(ny) * len, uz = Math.cos(nr) * Math.sin(ny) * len, uy = Math.sin(nr) * len;
+    out[lh] = mx + ux; out[lh + 1] = my + uy; out[lh + 2] = mz + uz; out[rh] = mx - ux; out[rh + 1] = my - uy; out[rh + 2] = mz - uz;
+    return out;
+  }
   crouchDeep(pose, on, dt) {
     this.crouchW = (this.crouchW ?? 0) + ((on ? 1 : 0) - (this.crouchW ?? 0)) * (1 - Math.exp(-dt / 0.2));
     const w = this.crouchW; if (w < 1e-3) return pose;

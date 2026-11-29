@@ -269,7 +269,10 @@ export class HumanRig {
       mem[key] = sd.clone(); return [p, sd];
     };
     return {
-      pelvis: (G) => [d('Hips', 'Chest')(G), across(G)],
+      // the pelvis tilts with its hip joints (the hip line exact, up as near the lower spine as square to it allows):
+      // taken from the lower spine instead, every side-bend of the waist rocked the hips with it, an 11-12 degree
+      // hip drop each stride (a real pelvis tilts ~6 walking; the lumbar spine bends against it, keeping the trunk up)
+      pelvis: (G) => { const a = across(G), u = d('Hips', 'Chest')(G); u.addScaledVector(a, -u.dot(a) / Math.max(1e-9, a.lengthSq())); return [u, a]; },
       spine_01: (G) => [d('Chest', 'Chest2')(G), mix(0.33)(G)],
       spine_02: (G) => [d('Chest2', 'Chest3')(G), mix(0.66)(G)],
       spine_03: (G) => [d('Chest3', 'Neck')(G), acrossS(G)],

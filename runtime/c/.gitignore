@@ -1,0 +1,8 @@
+movy.o
+libmovy.a
+libmovy.so
+libmovy.dylib
+movy.dll
+movy_walk
+movy_test
+build/

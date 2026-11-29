@@ -54,6 +54,8 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 | `runtime/web/gguf.js` | GGUF reader (float16 and int8 tensors, about 50 lines) |
 | `runtime/web/wasm/` | Source of the SIMD kernel (`mix_simd.wat`) and the script that rebuilds the embedded module |
 | `assets/models/` | 10 rigged animal models (glTF, 0.2–1.9 MB each), Creative Commons, credited in [NOTICE](NOTICE), and `human.glb`: a young man in a t-shirt, jeans and sneakers (2.9 MB, 17.5 k vertices, 53 bones), built from MakeHuman's CC0 assets by `tools/make_human_model.py` |
+| `runtime/c/` | The human's motion matching as a portable C library (`movy.h` / `movy.c`, one file, no dependencies): the same controller as the web runtime, joint for joint (`tools/parity.cjs`), plus world positions and bone rotations for your own skeleton, Unity / Unreal axes, tests, CMake and Make builds |
+| `runtime/bindings/` | Movy in C++, Rust, Python, Go, Java / Kotlin / Android, C# (.NET, Unity, Godot), Unreal, Ruby, PHP, Lua, Zig, Swift, Dart, Nim and Julia ([docs/INTEGRATION.md](docs/INTEGRATION.md)); `test_all.sh` runs each one's tests |
 | `training/` | Everything to retrain both models from the raw motion capture and pack them (`cmudata.py`: CMU walks and runs retargeted onto the human skeleton) |
 | `tools/` | Headless benchmarks and checks (cost, smoothness, foot sliding, responsiveness, JS/PyTorch parity), a frame capturer and a CPU profiler |
 | `index.html` | The playable demo |
@@ -89,6 +91,28 @@ wolf.worldXZ(); person.worldXZ();  // position, for your camera
 Both controllers step their network at a fixed 60 Hz and interpolate between steps, so they behave the same at
 any frame rate. To use your own rigged animal, add an entry to `ANIMAL_MODELS` in `animalmesh.js`: the file name,
 hip height, and the names of its pelvis, spine, neck, head, four leg chains and tail bones.
+
+## Use it in your game, in any language
+
+The human's motion matching also comes as a small portable C library (`runtime/c`). It needs one source file and runs
+the same controller as the web runtime (identical to 0.001 mm on every joint and frame, `node tools/parity.cjs`). It
+has bindings for C++, Rust, Python, Go, Java, Kotlin and Android, C#, Unity, Unreal, Godot, Ruby, PHP, Lua, Zig,
+Swift, Dart, Nim and Julia. Every binding that has a toolchain here was run with its tests (`runtime/bindings/test_all.sh`):
+C, C++, Rust, Python, Go, Java, C#, Ruby, PHP, Lua and Zig.
+
+```rust
+let db = movy::Database::load("models/Movy-Moves.gguf")?;
+let mut hero = movy::Character::new(&db);
+hero.update(&movy::Input { movement: [0.0, 1.0], gait: movy::Gait::Jog, ..Default::default() }, dt);
+let joints = hero.positions();   // 28 world positions; hero.rotations(): 28 quaternions for your skeleton
+```
+
+See **[docs/INTEGRATION.md](docs/INTEGRATION.md)** for each language's snippet and for driving any rig:
+
+- a retargeting recipe for any rest pose, T-pose or A-pose, verified numerically;
+- ready-made components for a Unity Humanoid, an Unreal PoseableMesh and a Godot Skeleton3D;
+- Unity and Unreal axes and units, converted for you;
+- root motion, footsteps, threading and cost (about 85 µs per character per frame).
 
 ## How it works
 
@@ -188,6 +212,18 @@ current pose + joint velocities ──────────────┘   
   (5 forward / 23 back against 34 / 22), elbows bent more (29 against 16). The rig now swings the arms 2.4x about their
   own average, 2 degrees forward, elbows 15 straighter: swing 52 (32 / 20), elbows 20, 109 steps a minute against the
   walker's 107, trunk, head and hip bob as his.
+- **A man's walk, from the front and behind**: the same tracker on a real man filmed from the front, and the
+  character's walk measured in 3D. The recordings' pelvis swivelled 11 degrees and dropped 11.5 each stride, about what
+  gait labs measure in women (11 and 9). In men the figures are about 7-8 and 6, and the swaying, swivelling hips read
+  as a catwalk. Two changes fix it.
+  - The rig now tilts the pelvis with its hip joints. It used to take the tilt from the lower spine, so every side-bend
+    of the waist rocked the hips with it.
+  - A draw-only layer (`gaitTone`) takes 40% out of the hips' swivel and 25% out of their drop about their slow mean,
+    capped at a few degrees so a pelvis leading a quick turn is left alone.
+
+  The walk now has 7 degrees of swivel and 5.6 of drop. The chest keeps its own turn, so the shoulders counter-rotate
+  against the hips as men's do. The step width (feet ~20 cm apart) is already wider than the filmed man's, and the
+  arms swing beside the body without crossing in front of it.
 - **Running form, crouch and jumps against filmed references**: a real runner and sprinter (side view, the same pose
   tracker on both): the trunk now leans 4 degrees further into a jog and 11 into a sprint, and the running arms swing
   wider about their average and further back (the recorded runners' never went behind the body). A game's combat crouch
