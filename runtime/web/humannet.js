@@ -292,6 +292,15 @@ export class NeuralHuman {
       const y = out[j * 3 + 1] - hy, z = out[j * 3 + 2] - hz; // tip forward (+z) about the hips
       out[j * 3 + 1] = hy + y * c - z * sn; out[j * 3 + 2] = hz + z * c + y * sn;
     }
+    // the arms keep hanging from the shoulders instead of tipping forward with the torso (tipped, the hands went down
+    // into the thighs)
+    for (const S of ['Left', 'Right']) {
+      const sh = ix[`${S}Shoulder`] * 3, sy = out[sh + 1], sz = out[sh + 2];
+      for (const n of ['Elbow', 'Wrist', 'WristEnd']) {
+        const j = ix[`${S}${n}`] * 3, y = out[j + 1] - sy, z = out[j + 2] - sz;
+        out[j + 1] = sy + y * c + z * sn; out[j + 2] = sz + z * c - y * sn;
+      }
+    }
     return out;
   }
   step(dt) {
@@ -625,6 +634,15 @@ export class NeuralHuman {
       look.move = clamp(((this.speedAvg ?? 0) / this.scale - 0.2) / 0.9, 0, 1); look.dt = dt ?? 1 / 60; // 0 standing - 1 at a walk's pace
       look.contacts = this.cS; // heel / ball contacts (smoothed), for the leg muscles
       look.aim = this.aim || 0; // first-person view pitch (set by the game), the upper body follows
+      // the spine's own dynamics: the chest leans into speeding up (forward) and slowing down (back), and into a turn
+      // (toward its inside, more at speed: the centripetal pull), on an underdamped spring (~2.2 Hz, damping 0.45) so it
+      // overshoots a little and settles, as a real torso does
+      { const v = this.rootVel || [0, 0], pv = this.spV || v, h = Math.max(dt ?? 1 / 60, 1e-3), s = this.spS || (this.spS = { p: 0, pv: 0, r: 0, rv: 0, ax: 0, az: 0 });
+        this.spV = v.slice(); const k = 1 - Math.exp(-h / 0.08); s.ax += ((v[0] - pv[0]) / h * this.scale - s.ax) * k; s.az += ((v[1] - pv[1]) / h * this.scale - s.az) * k;
+        const f = this.yaw, aF = s.ax * Math.sin(f) + s.az * Math.cos(f), aL = s.ax * Math.cos(f) - s.az * Math.sin(f);
+        const tp = clamp(aF * 0.025, -0.14, 0.14), tr = clamp(-aL * 0.025, -0.16, 0.16), w = 2 * Math.PI * 2.2, z = 0.45;
+        s.pv += (w * w * (tp - s.p) - 2 * z * w * s.pv) * h; s.p += s.pv * h; s.rv += (w * w * (tr - s.r) - 2 * z * w * s.rv) * h; s.r += s.rv * h;
+        look.spine = { pitch: s.p, roll: s.r }; }
       // running form (motion matching), set against a filmed runner and sprinter: the trunk leans further into a run
       // (+3 degrees at a jog's pace, +8 at a sprint's), the arms swing wider and further back
       if (this.moves) { const v = (this.speedAvg ?? 0) / this.scale; look.sprint = clamp((v - 3.4) / 1.0, 0, 1); look.runLean = 4 * clamp((v - 2.0) / 0.8, 0, 1) + 7 * look.sprint;

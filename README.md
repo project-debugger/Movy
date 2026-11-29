@@ -196,6 +196,15 @@ current pose + joint velocities ──────────────┘   
   forward about them (only what is drawn; the feet stay put, the knees bend to reach them and push out over the toes).
   Jumps: the best-fitting wind-up of each jump recording, then one picked at random among those within 35% of the best,
   so the same run-up gives different jumps (3-4 recordings each, standing, walking, jogging, sprinting, each mirrored).
+- **Hands and body**: the body's volume as capsules (torso, thighs), their radii measured from the character's own mesh;
+  the elbows, wrists and hands are kept out of them, then the character's own hand (its arm bones are not the
+  recording's lengths) by turning the whole arm out about the shoulder. Hands inside the body: walking 22% -> 0% of
+  frames, jogging / sprinting 20-25% -> 6-8% (brief brushes, at most 4 cm), crouch-walking 66% -> 11%; crouched, the
+  arms hang from the shoulders instead of tipping with the torso. And a soft body: where a hand presses into the body,
+  legs or clothes, the surface gives way around it (vertex shader, after skinning; the arms and hands never dent).
+- **A living spine**: the shoulders counter-rotate against the hips 1.6x the recordings (chest twist walking 16.5 ->
+  23.5 degrees), and on an underdamped spring (~2.2 Hz) the chest leans into speeding up and slowing down (forward /
+  back lean in jogging starts and stops 20 -> 28 degrees) and into turns, more at speed.
 - **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
   frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5
   frames), is lightly smoothed (Gaussian, 1.2 frames; subject 104: 4), and any burst still jumping over 10 degrees is

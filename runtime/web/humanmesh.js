@@ -86,6 +86,7 @@ export class HumanRig {
     this.hipDrop = mhHipY - netHipY;
     this.shrug = 0.5; this.wrist = 0.3; // share of the network's collarbone turn and of its wrist bend that is used
     this.buildMuscles();
+    this.buildColliders();
     this.posture = { lean: 5, swing: 1.5, elbow: 10 }; // at walking pace: trunk lean (degrees), arm swing gain, extra elbow bend (degrees)
   }
   // Muscles that work: the biceps swells in its belly as the elbow bends (more with effort: running), the forearm's
@@ -104,7 +105,8 @@ export class HumanRig {
     for (const m of this.meshes) {
       if (!m.isSkinnedMesh || !(m.name === 'body' || /casualsuit/.test(m.name))) continue;
       const g = m.geometry, pos = g.attributes.position, nor = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = pos.count;
-      const attr = new Float32Array(n * 4), attr2 = new Float32Array(n * 4); let any = 0;
+      const attr = new Float32Array(n * 4), attr2 = new Float32Array(n * 4), dent = new Float32Array(n); let any = 0;
+      const armBones = new Set(m.skeleton.bones.map((x, i) => [x.name, i]).filter(([nm]) => /clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky/.test(nm)).map(([, i]) => i));
       const arms = ['l', 'r'].map((sd) => ({ ua: boneIx(m, `upperarm_${sd}`), fa: boneIx(m, `lowerarm_${sd}`), sd }));
       const legs = ['l', 'r'].map((sd) => ({ th: boneIx(m, `thigh_${sd}`), ca: boneIx(m, `calf_${sd}`), sd }));
       for (let v = 0; v < n; v++) {
@@ -122,6 +124,7 @@ export class HumanRig {
           }
           any += attr[v * 4 + k * 2] + attr[v * 4 + k * 2 + 1];
         });
+        { let wa = 0; for (let c = 0; c < 4; c++) if (armBones.has(si.getComponent(v, c))) wa += sw.getComponent(v, c); dent[v] = Math.max(0, 1 - 2 * wa); }
         legs.forEach(({ th, ca, sd }, k) => {
           let wt = 0, wc = 0; for (let c = 0; c < 4; c++) { const b = si.getComponent(v, c), w = sw.getComponent(v, c); if (b === th) wt += w; if (b === ca) wc += w; }
           if (wt > 0.3) { // quadriceps: the front of the thigh, its belly ~55% of the way to the knee (vastus bulge above it)
@@ -138,15 +141,49 @@ export class HumanRig {
         });
       }
       if (!any) continue;
-      g.setAttribute('aMuscle', new T.BufferAttribute(attr, 4)); g.setAttribute('aMuscle2', new T.BufferAttribute(attr2, 4));
+      g.setAttribute('aMuscle', new T.BufferAttribute(attr, 4)); g.setAttribute('aMuscle2', new T.BufferAttribute(attr2, 4)); g.setAttribute('aDent', new T.BufferAttribute(dent, 1));
       const mat = m.material, flex = this.flex, flex2 = this.flex2;
+      // soft body: where a hand presses into the body, legs or clothes, the surface gives way around it (vertices inside
+      // a hand's sphere are pushed out to its surface, after skinning; the arms and hands themselves never dent)
+      const hands = { l: new T.Vector4(0, -100, 0, 0), r: new T.Vector4(0, -100, 0, 0) }; (this.dents ||= []).push({ mesh: m, hands });
       mat.onBeforeCompile = (sh) => {
-        sh.uniforms.uFlex = { value: flex }; sh.uniforms.uFlex2 = { value: flex2 };
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aMuscle;\nattribute vec4 aMuscle2;\nuniform vec4 uFlex;\nuniform vec4 uFlex2;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += objectNormal * (dot(aMuscle, uFlex) + dot(aMuscle2, uFlex2));');
+        sh.uniforms.uFlex = { value: flex }; sh.uniforms.uFlex2 = { value: flex2 }; sh.uniforms.uHandL = { value: hands.l }; sh.uniforms.uHandR = { value: hands.r };
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aMuscle;\nattribute vec4 aMuscle2;\nattribute float aDent;\nuniform vec4 uFlex;\nuniform vec4 uFlex2;\nuniform vec4 uHandL;\nuniform vec4 uHandR;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += objectNormal * (dot(aMuscle, uFlex) + dot(aMuscle2, uFlex2));')
+          .replace('#include <skinning_vertex>', '#include <skinning_vertex>\nif (aDent > 0.0) { vec3 dv = transformed - uHandL.xyz; float dl = length(dv); transformed += dv / max(dl, 1e-4) * max(0.0, uHandL.w - dl) * aDent;\n  dv = transformed - uHandR.xyz; dl = length(dv); transformed += dv / max(dl, 1e-4) * max(0.0, uHandR.w - dl) * aDent; }');
       };
-      mat.customProgramCacheKey = () => 'human-muscle-2'; mat.needsUpdate = true; this.muscleMats.push(mat);
+      mat.customProgramCacheKey = () => 'human-muscle-3'; mat.needsUpdate = true; this.muscleMats.push(mat);
     }
+  }
+  // The body's volume, for keeping the hands out of it: capsules along the torso (pelvis to neck) and each thigh, their
+  // radii measured from the character's own mesh in its bind pose (skin and clothes: the 75th / 55th percentile of how far the
+  // vertices each part's bones carry lie from its axis), so a heavier or slimmer body would fit itself.
+  buildColliders() {
+    const T = this.T, h = this.head, segDist = (p, a, b) => { const ab = b.clone().sub(a), t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / ab.lengthSq())); return p.distanceTo(a.clone().addScaledVector(ab, t)); };
+    const parts = { torso: { bones: ['pelvis', 'spine_01', 'spine_02', 'spine_03'], a: h.pelvis, b: h.neck_01 }, thigh_l: { bones: ['thigh_l'], a: h.thigh_l, b: h.calf_l }, thigh_r: { bones: ['thigh_r'], a: h.thigh_r, b: h.calf_r } };
+    const d = Object.fromEntries(Object.keys(parts).map((k) => [k, []])), P = new T.Vector3();
+    for (const m of this.meshes) {
+      if (!m.isSkinnedMesh || !(m.name === 'body' || /casualsuit/.test(m.name))) continue;
+      const g = m.geometry, pos = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, names = m.skeleton.bones.map((x) => x.name);
+      for (let v = 0; v < pos.count; v++) {
+        let best = -1, bw = 0; for (let c = 0; c < 4; c++) { const w = sw.getComponent(v, c); if (w > bw) { bw = w; best = si.getComponent(v, c); } }
+        const bn = names[best]; P.fromBufferAttribute(pos, v);
+        for (const [k, pt] of Object.entries(parts)) if (pt.bones.includes(bn)) d[k].push(segDist(P, pt.a, pt.b));
+      }
+    }
+    const q = (a, f) => { a.sort((x, y) => x - y); return a.length ? a[Math.floor(a.length * f)] : 0.1; };
+    this.colR = { torso: q(d.torso, 0.75), thigh: (q(d.thigh_l, 0.55) + q(d.thigh_r, 0.55)) / 2 }; // (thighs: the median-ish, the bone also carries the hip and buttock)
+  }
+  // keep a point (a hand, a wrist, an elbow) outside the body's capsules (world space, from the posed joints G); r: the
+  // point's own radius. Returns how far it was pushed.
+  pushOut(p, G, r) {
+    const caps = [[G('Hips'), G('Neck'), this.colR.torso], [G('LeftHip'), G('LeftKnee'), this.colR.thigh], [G('RightHip'), G('RightKnee'), this.colR.thigh]];
+    let moved = 0;
+    for (const [a, b, R] of caps) {
+      const ab = b.clone().sub(a), t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / ab.lengthSq())), c = a.addScaledVector(ab, t), v = p.clone().sub(c), l = v.length(), need = R + r;
+      if (l < need) { const n = l > 1e-5 ? v.multiplyScalar(1 / l) : new this.T.Vector3(0, 0, 1); p.copy(c).addScaledVector(n, need); moved += need - l; }
+    }
+    return moved;
   }
   // forget the frame-to-frame state (foot and toe side axes, knee directions, finger springs): after a teleport
   resetState() {
@@ -268,6 +305,17 @@ export class HumanRig {
       const left = t[0].set(1, 0, 0).applyQuaternion(qW.pelvis);
       for (const [n, k] of [['spine_01', 0.45], ['spine_02', 0.75], ['spine_03', 1], ['neck_01', 1], ['head', 1], ['clavicle_l', 1], ['clavicle_r', 1]]) qW[n].premultiply(this.q1.setFromAxisAngle(left, k * lean));
     }
+    // a living spine: the shoulders counter-rotate against the hips more than the recordings show (x1.6: a walker's chest
+    // turns ~7 degrees against the pelvis each step), and look.spine { pitch, roll } (radians: leaning into speeding
+    // up and into a turn, on a spring; see humannet.js) bends it, shared up the spine; the head keeps most of its own
+    if (look?.spine || this.twistGain) {
+      const up = t[0].set(0, 1, 0), yawOf = (q) => { const f = t[1].set(0, 0, 1).applyQuaternion(q); return Math.atan2(f.x, f.z); };
+      const tw = Math.atan2(Math.sin(yawOf(qW.spine_03) - yawOf(qW.pelvis)), Math.cos(yawOf(qW.spine_03) - yawOf(qW.pelvis))) * ((this.twistGain ?? 1.6) - 1) * mv;
+      const sp = look?.spine || { pitch: 0, roll: 0 }, f = look?.face ?? yawOf(qW.pelvis), left = t[2].set(Math.cos(f), 0, -Math.sin(f)), fwd = t[3].set(Math.sin(f), 0, Math.cos(f));
+      for (const [n, k] of [['spine_01', 0.25], ['spine_02', 0.55], ['spine_03', 0.85], ['neck_01', 0.9], ['head', 0.7], ['clavicle_l', 0.85], ['clavicle_r', 0.85]]) {
+        qW[n].premultiply(this.q1.setFromAxisAngle(up, tw * Math.min(k, 0.85))).premultiply(this.q1.setFromAxisAngle(left, sp.pitch * k)).premultiply(this.q1.setFromAxisAngle(fwd, sp.roll * k));
+      }
+    }
     // the recorded walkers watch the floor ahead (the head tips 20-30 degrees down at a walk): a downward gaze beyond
     // ~7 degrees is mostly taken back, so the character looks ahead
     {
@@ -371,6 +419,25 @@ export class HumanRig {
         const r2 = this.q2.setFromAxisAngle(left, -this.posture.elbow * k * Math.PI / 180);
         wr = wr.sub(el).applyQuaternion(r2).add(el); we = we.sub(el).applyQuaternion(r2).add(el);
       }
+      // the hand, wrist and elbow stay out of the body (a wider arm swing, a deep crouch, a turn: the hands went through
+      // the hips and thighs); the hand's push is shared by the wrist so the forearm swings out as a whole
+      if (this.colR && !globalThis.MOVY_NO_COLLIDE) {
+        const pe = this.pushOut(el, G, 0.045);
+        const w0 = wr.clone(); this.pushOut(wr, G, 0.04); const dw = wr.clone().sub(w0);
+        we.add(dw); const e0 = we.clone(); this.pushOut(we, G, 0.035); const dh = we.clone().sub(e0); wr.addScaledVector(dh, 0.6);
+        this.clip = (this.clip || 0) + (pe > 0 || dw.lengthSq() > 0 || dh.lengthSq() > 0 ? 1 : 0);
+        // then the character's own hand (its arm bones are not the recording's lengths): if it would still be inside,
+        // the whole arm turns out about the shoulder just far enough, keeping its shape
+        const al = this.armLen || (this.armLen = Object.fromEntries(['l', 'r'].map((x) => [x, [this.head[`lowerarm_${x}`].distanceTo(this.head[`upperarm_${x}`]), this.head[`hand_${x}`].distanceTo(this.head[`lowerarm_${x}`]), this.head[`middle_01_${x}`] ? this.head[`middle_01_${x}`].distanceTo(this.head[`hand_${x}`]) : 0.09]])));
+        for (let it = 0; it < 2; it++) {
+          const du = el.clone().sub(sh).normalize(), df = wr.clone().sub(el).normalize(), dh2 = we.clone().sub(wr).normalize(), [lu, lf, lh] = al[sd];
+          const hc = sh.clone().addScaledVector(du, lu).addScaledVector(df, lf).addScaledVector(dh2, lh * 0.6), hp = hc.clone();
+          if (!(this.pushOut(hp, G, 0.035) > 0)) break;
+          const r = this.q2.setFromUnitVectors(hc.sub(sh).normalize(), hp.sub(sh).normalize());
+          el = el.sub(sh).applyQuaternion(r).add(sh); wr = wr.sub(sh).applyQuaternion(r).add(sh); we = we.sub(sh).applyQuaternion(r).add(sh);
+        }
+      }
+      (this.handPts ||= {})[sd] = wr.clone().lerp(we, 0.55);
       const elbowDir = this.bend(sh, el, wr, back, t[6]);
       this.dir(`upperarm_${sd}`, el.clone().sub(sh), elbowDir, qW[`upperarm_${sd}`]);
       this.dir(`lowerarm_${sd}`, wr.clone().sub(el), elbowDir, qW[`lowerarm_${sd}`]);
@@ -399,6 +466,11 @@ export class HumanRig {
       });
     }
     this.fingers(W, look, grip);
+    // hand spheres for the soft body (each mesh's own space; radius ~ a hand's half-thickness and then some)
+    if (this.dents && this.handPts) for (const { mesh, hands } of this.dents) {
+      mesh.updateMatrixWorld(); const inv = this.m4 || (this.m4 = new T.Matrix4()); inv.copy(mesh.matrixWorld).invert();
+      for (const sd of ['l', 'r']) { const p = this.handPts[sd]; if (!p) continue; const lp = t[0].copy(p).applyMatrix4(inv); hands[sd].set(lp.x, lp.y, lp.z, 0.055); }
+    }
     // world -> local, parents first; fingers keep their relaxed curl
     for (const n of this.order) {
       const bone = b[n], p = bone.parent && bone.parent.isBone ? qW[bone.parent.name] : null;
