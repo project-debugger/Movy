@@ -1,19 +1,28 @@
 # Movy
 
-**Tiny neural locomotion for games.** Two small motion networks, one for animals and one for humans, that turn a
-joystick direction and a gait into natural walking, trotting, galloping, running, strafing, leaping, lying down and
-rearing up, one frame at a time, on the CPU. Each model is a single file of half a megabyte or less (8-bit weights).
-No GPU, no animation clips, no engine plug-in: a few hundred lines of JavaScript per body type.
+**Real-time character locomotion for games.** Movy gives your humans and animals realistic walking, running, turning,
+strafing, jumping and crouching from a joystick and a gait. It runs on the CPU in well under a millisecond per
+character, with no animation clips to author and no engine plug-in required.
 
-![Six animals driven by the same Movy network: horse, tiger, dog, elephant, fox, wolf](docs/images/animals.png)
+- **Humans, by motion matching** on real motion capture. This is the technique current AAA games use. Every frame the
+  character continues the recorded movement that best fits where the player is heading. Blends are inertialized and
+  the feet stay planted through two-bone leg IK.
+- **Animals, by a compact neural network** (0.34 MB, 8-bit weights). One model drives a dog, wolf, fox, cat, bear and
+  rabbit through walk, trot, gallop, leap, lie down and rear up.
+- **Any engine, any language.** It ships as a browser runtime (three.js) and as a single-file portable C library. The
+  C library has bindings for C++, Rust, Python, Go, Java / Kotlin / Android, C#, Unity, Unreal Engine, Godot, Ruby,
+  PHP, Lua, Zig, Swift, Dart, Nim and Julia. The C library and the web runtime produce identical motion.
+- **Production details.** Planted feet, procedural fingers and toes, muscle deformation, dual-quaternion skinning,
+  spine dynamics, first-person support, footstep and ambient sound, deterministic playback at any frame rate.
 
-*Every pose above comes from the same animal network, running live in the demo: horse, tiger, dog, elephant, fox and
-wolf. Each is a realistic skinned model whose bones follow the network's joints.*
+![A dog, wolf, fox, cat, bear and rabbit, all driven live by the same Movy animal network](docs/images/animals.jpg)
 
-![The human network standing, walking and running a realistic character](docs/images/human.jpg)
+*Six species, one 0.34 MB network, running live in the demo.*
 
-*The human network standing, walking (1.4 m/s) and running (3.6 m/s), driving a realistic character built from
-MakeHuman's public-domain (CC0) assets. Without the character file it falls back to a body built from shapes.*
+![The human walking, jogging and sprinting by motion matching](docs/images/human.jpg)
+
+*The human walking (1.5 m/s), jogging (2.7 m/s) and sprinting (4.4 m/s) on real motion capture. The character is built
+from MakeHuman's public-domain (CC0) assets.*
 
 ## Try it
 
