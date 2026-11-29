@@ -226,9 +226,13 @@ current pose + joint velocities ──────────────┘   
   direction, the hips turn 70% toward the travel and the upper body twists back to face it, so a forward walk carries
   the diagonal (foot slide 0.36 -> 0.18 m/s). The hands' and body's collision shapes are 80% of the mesh's loose clothes
   (they had kept the walking hands ~5 cm out from the body: arms swinging wide).
-- **Sound** (`runtime/web/sound.js`, Web Audio, no files): wind (wandering band-passed noise, gusts every 6-14 s, a
-  faint whistle) and footsteps on concrete on every foot's landing (a gritty scuff over a low thump, varied each step,
-  sharper running, softer crouched, padded for paws). `M` or the Sound button mutes.
+- **Sound** (`runtime/web/sound.js`, Web Audio): real recordings (`assets/sounds/`, CC0 from OpenGameArt, credited in
+  NOTICE; AAC with an Ogg Vorbis fallback): on every foot's landing one of five hard-soled steps on stone, never the
+  same twice in a row, varied in pitch and level (higher running, softer and duller crouched, low and padded for
+  paws); two wind loops layered out of step with their levels wandering, and a recorded gust every 6-14 s. `M` or the
+  Sound button mutes.
+- **A brisker walk**: arm swing x1.7 about its average (was x2.4), elbows 5 degrees straighter than recorded (was 15),
+  shoulder counter-twist x1.25 (was 1.6), walking pace 1.5 m/s: "too loose and relaxed" before.
 - **Camera**: eases toward where it is dragged (~0.08 s; first person ~0.03 s), and its look height follows the body.
 - **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
   frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5

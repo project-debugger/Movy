@@ -213,7 +213,7 @@ function setFP(on) {
 }
 const eyeF = { y: null };
 // ---- sound: wind and footsteps (runtime/web/sound.js); browsers only allow audio to start from a tap or key press
-const sound = new MovySound();
+const sound = new MovySound(); sound.load(fetchBuffer);
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => sound.start(), { passive: true });
 function toggleMute() { sound.setMuted(!sound.muted); const b = $('#mute'); b.textContent = sound.muted ? 'Sound off' : 'Sound on'; b.setAttribute('aria-pressed', String(sound.muted)); }
 $('#mute').addEventListener('click', (e) => { e.stopPropagation(); sound.start(); toggleMute(); });
@@ -262,7 +262,7 @@ renderer.setAnimationLoop((now) => {
   }
   renderer.render(scene, camera);
 });
-window.MOVY = { get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, cam, camera };
+window.MOVY = { sound, get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, cam, camera };
 </script>
 </body>
 </html>

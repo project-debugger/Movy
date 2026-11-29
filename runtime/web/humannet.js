@@ -53,7 +53,7 @@ export class NeuralHuman {
     // motion matching (opts.moves, a MotionDB): real recorded motion instead of the network's poses
     if (opts.moves) {
       this.moves = opts.moves; this.runFrom = 0; this.footRoot = 0; this.straight = 0;
-      this.speeds = { crouch: 0.9, walk: 1.4, jog: 2.7, run: 3.3, sprint: 4.4, ...opts.speeds };
+      this.speeds = { crouch: 0.9, walk: 1.5, jog: 2.7, run: 3.3, sprint: 4.4, ...opts.speeds }; // (walk 1.5 m/s: brisk, not strolling)
     }
     if (opts.model) this.rig = new HumanRig(THREE, opts.model, this.root, this.ix, m.start_pose);
     // real recorded motion needs none of the posture help the network's stiff walk gets (lean, wider arm swing, bent elbows)
@@ -63,7 +63,9 @@ export class NeuralHuman {
       // bent more (29 against 16): swing x2.4 about its own average, 2 degrees forward, elbows 15 degrees straighter.
       // Measured again after: swing 52 (32 forward / 20 back), elbows 20, 109 steps a minute (the walker 107), trunk and
       // head as the walker's
-      this.rig.posture = { lean: 0, swing: 2.4, elbow: -15, fwd: 2 }; this.rig.shrug = 0.8; // (the database's shoulders are calibrated)
+      // (then tightened at the user's request, "too loose and relaxed": a purposeful game walk swings the arms less and
+      // keeps more elbow bend, the torso steadier: swing x1.7, elbows 5 degrees straighter than recorded, twist x1.25)
+      this.rig.posture = { lean: 1.5, swing: 1.7, elbow: -5, fwd: 2 }; this.rig.shrug = 0.8; this.rig.twistGain = 1.25; // (the database's shoulders are calibrated)
       this.rig.wrist = 0; // the hand stays in line with the forearm: the recorded hands flop, the wrist cocking back on every forward swing
     }
     else this.buildBody();

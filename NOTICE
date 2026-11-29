@@ -67,3 +67,14 @@ all CC0 1.0 (public domain dedication, https://creativecommons.org/publicdomain/
 ---------------------------------------------------------------------------------------------------
 three.js (runtime/web/vendor/three/), MIT licence, Copyright 2010-2024 three.js authors
 (runtime/web/vendor/three/LICENSE).
+
+---------------------------------------------------------------------------------------------------
+Sounds (assets/sounds/), all CC0 1.0 (public domain) from OpenGameArt.org, trimmed, levelled and re-encoded:
+  step_concrete_1   "Different steps on wood, stone, leaves, gravel and mud" (stone01) by kdd
+                    https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+  step_concrete_2-5 "Footsteps" (03-06)
+                    https://opengameart.org/content/footsteps-0
+  wind_a, wind_b    "Wind" (Wind, Wind2) by IgnasD
+                    https://opengameart.org/content/wind
+  wind_gust         "wind whoosh loop"
+                    https://opengameart.org/content/wind-whoosh-loop
