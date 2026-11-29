@@ -22,7 +22,7 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 
 // relaxed hand: curl (degrees) of the three joints of each finger; GRIP: how much more a runner's loosely closed
 // hand curls (blended in with speed)
-const CURL = { index: [24, 34, 18], middle: [28, 38, 20], ring: [32, 42, 22], pinky: [36, 44, 24], thumb: [8, 16, 12] }; // (a relaxed hand: the fingers curl more toward the little finger)
+const CURL = { index: [18, 28, 14], middle: [22, 32, 16], ring: [26, 36, 18], pinky: [30, 38, 20], thumb: [8, 16, 12] }; // (a relaxed hand: the fingers curl more toward the little finger)
 const GRIP = { index: [30, 38, 22], middle: [34, 42, 24], ring: [36, 44, 26], pinky: [38, 44, 26], thumb: [10, 18, 10] };
 
 export class HumanRig {
@@ -78,6 +78,27 @@ export class HumanRig {
         (this.grip ||= {})[n] = { axis, a: (deg[k] * Math.PI) / 180, b: ((deg[k] + GRIP[f][k]) * Math.PI) / 180 };
       }
     }
+    // the model's hands are modelled with the fingers spread wide: a relaxed hand rests them together. Each finger's base
+    // joint turns 75% of the way toward the middle finger's direction, about the palm's normal
+    this.spreadQ = {};
+    for (const sd of ['l', 'r']) {
+      const h = this.head, m1 = h[`middle_01_${sd}`], m2 = h[`middle_02_${sd}`]; if (!m1 || !m2) continue;
+      const hd = this.restDir[`hand_${sd}`], across = h[`index_01_${sd}`].clone().sub(h[`pinky_01_${sd}`]);
+      const palm = new T.Vector3().crossVectors(hd, across).normalize(), proj = (v) => v.addScaledVector(palm, -v.dot(palm)).normalize();
+      const dm = proj(m2.clone().sub(m1));
+      for (const f of ['index', 'ring', 'pinky']) {
+        const a = h[`${f}_01_${sd}`], b2 = h[`${f}_02_${sd}`]; if (!a || !b2) continue;
+        const df = proj(b2.clone().sub(a)), ang = Math.atan2(new T.Vector3().crossVectors(df, dm).dot(palm), df.dot(dm));
+        this.spreadQ[`${f}_01_${sd}`] = new T.Quaternion().setFromAxisAngle(palm, 0.75 * ang);
+      }
+      // and the thumb rests along the index finger instead of sticking out from the hand (60% of the way, about the
+      // axis square to both)
+      const t1 = h[`thumb_01_${sd}`], t2 = h[`thumb_02_${sd}`], i1 = h[`index_01_${sd}`], i2 = h[`index_02_${sd}`];
+      if (t1 && t2 && i1 && i2) {
+        const dt = t2.clone().sub(t1).normalize(), di = i2.clone().sub(i1).normalize(), ax = new T.Vector3().crossVectors(dt, di);
+        if (ax.lengthSq() > 1e-6) this.spreadQ[`thumb_01_${sd}`] = new T.Quaternion().setFromAxisAngle(ax.normalize(), 0.6 * dt.angleTo(di));
+      }
+    }
     this.pelvisFromHips = this.head.pelvis.clone().sub(this.head.thigh_l.clone().add(this.head.thigh_r).multiplyScalar(0.5));
     // how much lower the character's hips sit than the network's when both stand: its ankles sit lower over the shoe
     // soles, so with its hips at the network's height its legs had to reach ~4 cm further and locked straight (knee bend
@@ -87,6 +108,18 @@ export class HumanRig {
     this.shrug = 0.5; this.wrist = 0.3; // share of the network's collarbone turn and of its wrist bend that is used
     this.buildMuscles();
     this.buildColliders();
+    // each hand's palm direction in its own bone frame (the bind pose: across the knuckles x along the hand, toward where
+    // the fingers curl), for keeping the palms facing the body
+    { const sk = this.meshes.find((m) => m.isSkinnedMesh)?.skeleton; this.palmLocal = {};
+      if (sk) for (const sd of ['l', 'r']) {
+        const i = sk.bones.findIndex((x) => x.name === `hand_${sd}`), h = this.head;
+        if (i < 0 || !h[`index_01_${sd}`] || !h[`pinky_01_${sd}`] || !h[`middle_01_${sd}`]) continue;
+        const along = h[`middle_01_${sd}`].clone().sub(h[`hand_${sd}`]).normalize(), across = h[`index_01_${sd}`].clone().sub(h[`pinky_01_${sd}`]).normalize();
+        const palm = new T.Vector3().crossVectors(along, across).normalize(); if (sd === 'r') palm.negate();
+        if (h[`middle_03_${sd}`] && palm.dot(h[`middle_03_${sd}`].clone().sub(h[`middle_01_${sd}`])) < 0) palm.negate();
+        const q = new T.Quaternion(); new T.Matrix4().copy(sk.boneInverses[i]).decompose(new T.Vector3(), q, new T.Vector3());
+        this.palmLocal[sd] = palm.applyQuaternion(q).normalize();
+      } }
     this.posture = { lean: 5, swing: 1.5, elbow: 10 }; // at walking pace: trunk lean (degrees), arm swing gain, extra elbow bend (degrees)
   }
   // Muscles that work: the biceps swells in its belly as the elbow bends (more with effort: running), the forearm's
@@ -211,8 +244,9 @@ export class HumanRig {
         if (!n.endsWith(`_${sd}`)) continue;
         const f = n.split('_')[0], k = +n.split('_')[1] - 1;
         const fid = (0.6 + 1.2 * still) * (Math.sin(this.fT * (1.1 + 0.37 * PH[f]) + PH[f] + (sd === 'l' ? 0 : 2.1)) * 0.6 + Math.sin(this.fT * (0.53 + 0.11 * PH[f]) + 2 * PH[f]) * 0.4);
-        const deg = (st.s * 6 + fid * 2.2) * FW[f] * JW[k];
+        const deg = (st.s * 1.5 + fid * 1.2) * FW[f] * JW[k]; // (a strong flick open on the forward swing read as a limp, flapping hand)
         this.curl[n].setFromAxisAngle(g.axis, Math.max(0, g.a + (g.b - g.a) * grip + deg * Math.PI / 180));
+        if (this.spreadQ?.[n]) this.curl[n].premultiply(this.spreadQ[n]); // (fingers closed together, not splayed)
       }
     }
   }
@@ -453,6 +487,24 @@ export class HumanRig {
       // the wrist stays mostly in line with the forearm: the recorded hand points are noisy (flopping hands)
       const fore = wr.clone().sub(el).normalize(), hand = we.clone().sub(wr).normalize();
       this.dir(`hand_${sd}`, fore.lerp(hand, this.wrist), elbowDir, qW[`hand_${sd}`]);
+      // palms toward the body: walking, the recorded forearms turn the palms forward and up on the forward swing (up to 60
+      // degrees; a walker's stay toward the thigh within ~15): a beckoning, limp-handed look. Three quarters of the palm's
+      // turn away from facing inward is taken out by rolling the hand about the forearm (and the forearm half as much)
+      if (this.palmLocal) {
+        const pl = this.palmLocal[sd], fa = qW[`hand_${sd}`], palm = t[0].copy(pl).applyQuaternion(fa), ax = t[1].copy(fore).normalize();
+        const f = look?.face ?? 0, medial = t[2].set(Math.cos(f), 0, -Math.sin(f)).multiplyScalar(sd === 'l' ? -1 : 1), fwd = t[3].set(Math.sin(f), 0, Math.cos(f));
+        const proj = (v) => v.addScaledVector(ax, -v.dot(ax));
+        const pp = proj(palm.clone()), mm = proj(medial.clone()), ff = proj(fwd.clone());
+        if (pp.lengthSq() > 1e-4 && mm.lengthSq() > 1e-4) {
+          const ang = Math.atan2(pp.dot(ff.normalize()), pp.dot(mm.normalize())), k = 0.75 * (this.palmFix ?? 1);
+          if (Math.abs(ang) > 0.05) {
+            // the roll that turns the palm back toward the body (sign found by trying it)
+            const r = this.q1.setFromAxisAngle(ax, -ang * k), test = pp.clone().applyQuaternion(r);
+            const ok = Math.abs(Math.atan2(test.dot(ff), test.dot(mm))) < Math.abs(ang) ? r : this.q1.setFromAxisAngle(ax, ang * k);
+            qW[`hand_${sd}`].premultiply(ok); qW[`lowerarm_${sd}`].premultiply(this.q2.copy(ok).slerp(new T.Quaternion(), 0.5));
+          }
+        }
+      }
       // a speed limit on the arm bones (14 degrees a frame at 60 Hz, 840 a second: faster than any real arm swing, a
       // sprinter's peaks ~500): what is left of the recordings' glitches and of blends between them can no longer flick
       // an arm or a hand in a single frame

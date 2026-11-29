@@ -64,6 +64,7 @@ export class NeuralHuman {
       // Measured again after: swing 52 (32 forward / 20 back), elbows 20, 109 steps a minute (the walker 107), trunk and
       // head as the walker's
       this.rig.posture = { lean: 0, swing: 2.4, elbow: -15, fwd: 2 }; this.rig.shrug = 0.8; // (the database's shoulders are calibrated)
+      this.rig.wrist = 0; // the hand stays in line with the forearm: the recorded hands flop, the wrist cocking back on every forward swing
     }
     else this.buildBody();
     this.reset(0, 0, 0);
@@ -311,6 +312,14 @@ export class NeuralHuman {
         [y, z] = [y * c2 - z * s2, z * c2 + y * s2];          // forward
         [x, y] = [x * c3 - y * s3, y * c3 + x * s3];          // out (body x: left)
         out[j] = sx + x; out[j + 1] = sy + y; out[j + 2] = sz + z;
+      }
+      // and the arms hang nearly straight (the recorded bent-knee walk carries its hands up in front on bent elbows):
+      // the forearm and hand turn most of the way into line with the upper arm, keeping their lengths
+      const e = ix[`${S}Elbow`] * 3, ue = [out[e] - out[sh], out[e + 1] - out[sh + 1], out[e + 2] - out[sh + 2]], ul = Math.hypot(...ue) || 1;
+      for (const n of ['Wrist', 'WristEnd']) {
+        const j = ix[`${S}${n}`] * 3, v = [out[j] - out[e], out[j + 1] - out[e + 1], out[j + 2] - out[e + 2]], vl = Math.hypot(...v) || 1, k = 0.8 * w;
+        const d = v.map((x, i) => x / vl * (1 - k) + ue[i] / ul * k), dl = Math.hypot(...d) || 1;
+        for (let i = 0; i < 3; i++) out[j + i] = out[e + i] + d[i] / dl * vl;
       }
     }
     return out;

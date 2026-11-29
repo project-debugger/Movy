@@ -217,6 +217,11 @@ current pose + joint velocities ──────────────┘   
 - **Feet without snaps**: the feet and toes get a speed limit too (18 degrees a frame); leg snaps over 10 degrees in a
   minute of random play 60-176 -> 4-7, over 15: 0-1. Relaxed hands curl their fingers more (24-36 degrees at the
   knuckles, more toward the little finger), as people's do.
+- **Hands**: walking, the recorded forearms turned the palms forward and up on each forward swing (up to 60 degrees; a
+  walker's stay toward the thigh within ~15), a beckoning, limp-handed look: three quarters of that turn is rolled out
+  (hand, and forearm half as much; now 0-13 degrees). The hand stays in line with the forearm; the model's splayed
+  fingers close together and the thumb rests along the index finger; the fingers barely flick with the swing. Crouched,
+  the arms hang nearly straight.
 - **Camera**: eases toward where it is dragged (~0.08 s; first person ~0.03 s), and its look height follows the body.
 - **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
   frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5
