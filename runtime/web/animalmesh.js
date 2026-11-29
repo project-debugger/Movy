@@ -80,18 +80,6 @@ export const ANIMAL_MODELS = {
       tail: ['CATRigTail1_029', 'CATRigTail2_030', 'CATRigTail3_031', 'CATRigTail4_032', 'CATRigTail5_033'],
     },
   },
-  horse: {
-    name: 'Horse', file: 'horse.glb', hips: 1.45, headLift: 25, style: { muscle: 1.2, speed: 1.15, legReach: 1.08, metaStiff: 0.6, spineFlex: 0.45, scapula: 0.4, tail: { hz: [3.2, 1.5], damping: 0.5, inertia: 1.2 } },
-    credit: { title: 'Horse', author: 'alainsorazu', license: 'CC BY-SA 4.0', url: 'https://sketchfab.com/3d-models/bef74ed402cc40e996eea028668d3c1c' },
-    rig: {
-      root: 'spine.001_69', pelvis: 'spine.001_69', spine: ['spine.002_68', 'spine.003_54', 'spine.004_52', 'spine.005_51', 'spine.006_35'],
-      neck: ['neck.001_32', 'neck.002_29', 'neck.003_26', 'neck.004_23'], head: 'head_18', nose: ['nose.L_10', 'nose.R_12'],
-      front: { L: [['shoulder.L_41', 'upper_arm.L_40', 'forearm.L_39', 'forefoot.L_38'], 'f_hoof.L_36'],
-        R: [['shoulder.R_48', 'upper_arm.R_47', 'forearm.R_46', 'forefoot.R_45'], 'f_hoof.R_43'] },
-      hind: { L: [['thigh.L_59', 'lower_leg.L_58', 'hind_foot.L_57'], 'r_hoof.L_55'], R: [['thigh.R_65', 'lower_leg.R_64', 'hind_foot.R_63'], 'r_hoof.R_61'] },
-      tail: ['tail.001_4', 'tail.002_3', 'tail.003_2', 'tail.004_1', 'tail.005_0'],
-    },
-  },
   bear: {
     name: 'Brown bear', file: 'bear.glb', hips: 0.95, style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.7, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4 },
     credit: { title: 'Bear', author: 'Nyilonelycompany', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27' },
@@ -102,43 +90,6 @@ export const ANIMAL_MODELS = {
         R: [['shoulder.R_0123', 'front_thigh.R_0124', 'front_shin.R_0125', 'front_foot.R_0126'], 'f_middle.03.R_end_0216'] },
       hind: { L: [['thigh.L_0148', 'shin.L_0149', 'foot.L_0150'], 'r_middle.03.L_end_0223'], R: [['thigh.R_0168', 'shin.R_0169', 'foot.R_0170'], 'r_middle.03.R_end_0227'] },
       tail: ['spine.003_03'],
-    },
-  },
-  elephant: {
-    name: 'Elephant', file: 'elephant.glb', hips: 2.3, style: { maxGait: 'run', speed: 0.8, cadence: 0.9, legReach: 1.1, spineFlex: 0.4, scapula: 0.4, pawFlex: 25, muscle: 0.6, belly: 1.2, tail: { hz: [2.6, 1.6], damping: 0.45 } },
-    credit: { title: 'walking elephant', author: 'syaharanichan', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/2705e7483341479e8015d996cd766611' },
-    rig: {
-      root: 'Bone_Armature.001', pelvis: 'Bone.023_Armature.001', spine: ['Bone.020_Armature.001', 'Bone.019_Armature.001', 'Bone.018_Armature.001'],
-      neck: ['Bone.001_Armature.001'], head: 'Bone.041_Armature.001', nose: ['Bone.002_Armature.001'],
-      front: { L: [[null, 'Bone.036_Armature.001', 'Bone.038_Armature.001', null], 'Bone.040_Armature.001'],
-        R: [[null, 'Bone.035_Armature.001', 'Bone.037_Armature.001', null], 'Bone.039_Armature.001'] },
-      hind: { L: [['Bone.030_Armature.001', 'Bone.032_Armature.001', null], 'Bone.034_Armature.001'], R: [['Bone.029_Armature.001', 'Bone.031_Armature.001', null], 'Bone.033_Armature.001'] },
-      tail: ['Bone.025_Armature.001', 'Bone.026_Armature.001', 'Bone.027_Armature.001', 'Bone.028_Armature.001'],
-    },
-  },
-  tiger: {
-    name: 'Tiger', file: 'tiger.glb', hips: 0.88, headLift: 16, style: { speed: 0.95, cadence: 0.95, scapula: 0.85 },
-    credit: { title: 'Running Tiger', author: 'francescolima74', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/fc2c7fd74dd04e39935803b884c77258' },
-    rig: {
-      root: 'Bip01 Pelvis_01', pelvis: 'Bip01 Pelvis_01', spine: ['Bip01 Spine_02', 'Bip01 Spine1_03', 'Bip01 Spine2_04'],
-      neck: ['Bip01 Neck_05'], head: 'Bip01 Head_06', nose: ['Bip01 HeadNub_07'],
-      front: { L: [['Bip01 L Clavicle_017', 'Bip01 L UpperArm_018', 'Bip01 L Forearm_019', 'Bip01 L Hand_020'], 'Bip01 L Finger0Nub_022'],
-        R: [['Bip01 R Clavicle_023', 'Bip01 R UpperArm_024', 'Bip01 R Forearm_025', 'Bip01 R Hand_026'], 'Bip01 R Finger0Nub_028'] },
-      hind: { L: [['Bip01 L Thigh_029', 'Bip01 L Calf_030', 'Bip01 L HorseLink_031'], 'Bip01 L Toe0Nub_034'],
-        R: [['Bip01 R Thigh_035', 'Bip01 R Calf_036', 'Bip01 R HorseLink_037'], 'Bip01 R Toe0Nub_040'] },
-      tail: ['Bip01 Tail_041', 'Bip01 Tail1_042', 'Bip01 Tail2_043', 'Bip01 Tail3_044'],
-    },
-  },
-  jaguar: {
-    name: 'Jaguar', file: 'jaguar.glb', hips: 0.66, headLift: 16, style: { scapula: 0.85 },
-    credit: { title: 'jaguar', author: 'Ear.Rodriguez', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/91c61c329d2a4668816f81f08dfcd492' },
-    rig: {
-      root: 'Root_M_05', pelvis: 'Root_M_05', spine: ['Spine1_M_06', 'Spine2_M_07', 'Spine3_M_08', 'Chest_M_09'],
-      neck: ['Neck_M_010', 'Neck1_M_011', 'Neck2_M_012'], head: 'Head_M_013', nose: null,
-      front: { L: [['Scapula_L_0143', 'Shoulder_L_0144', 'Elbow_L_0145', 'Wrist_L_0146'], 'Fingers2_L_0148'],
-        R: [['Scapula_R_0111', 'Shoulder_R_0112', 'Elbow_R_0113', 'Wrist_R_0114'], 'Fingers2_R_0116'] },
-      hind: { L: [['Hip_L_0220', 'Knee_L_0221', 'Ankle_L_0222'], 'Toes2_L_0224'], R: [['Hip_R_0186', 'Knee_R_0187', 'Ankle_R_0188'], 'Toes2_R_0189'] },
-      tail: ['Tail0_M_0208', 'Tail7_M_0209', 'Tail8_M_0210', 'Tail9_M_0211', 'Tail10_M_0212', 'Tail11_M_0213', 'Tail12_M_0214', 'Tail13_M_0215', 'Tail14_M_0216', 'Tail15_M_0200', 'Tail16_M_0218'],
     },
   },
   rabbit: {

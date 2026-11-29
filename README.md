@@ -23,8 +23,7 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-Pick a character in the menu: **Human**, or one of 10 animals (dog, wolf, fox, cat, horse, bear, elephant, tiger,
-jaguar, rabbit). Add `?animal=horse` or `?animal=human` to the address to start with one. On a phone, a joystick
+Pick a character in the menu: **Human**, or one of the animals (dog, wolf, fox, cat, bear, rabbit). Add `?animal=wolf` or `?animal=human` to the address to start with one. On a phone, a joystick
 and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Jog, Sprint, Jump, Crouch, Strafe, 1st for first person).
 
 - **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
@@ -428,7 +427,7 @@ node tools/profile.mjs --animal horse                  # CPU profile, top functi
 - **Human character** (`assets/models/human.glb`): **CC0** (public domain), built from MakeHuman's CC0 assets; see
   [NOTICE](NOTICE).
 - **Animal models** (`assets/models/`): Creative Commons models from Sketchfab, each with its own author and licence
-  (CC BY; the horse CC BY-SA; the cat CC BY-NC). See [NOTICE](NOTICE).
+  (CC BY; the cat CC BY-NC). See [NOTICE](NOTICE).
 - **three.js** (`runtime/web/vendor/three/`): MIT.
 
 Movy started as the animal mode of the MotionBricks SOMA playground.
