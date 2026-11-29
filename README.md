@@ -25,10 +25,10 @@ python3 -m http.server 8000
 
 Pick a character in the menu: **Human**, or one of 10 animals (dog, wolf, fox, cat, horse, bear, elephant, tiger,
 jaguar, rabbit). Add `?animal=horse` or `?animal=human` to the address to start with one. On a phone, a joystick
-and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Run, Jump, Crouch, Strafe, 1st for first person).
+and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Jog, Sprint, Jump, Crouch, Strafe, 1st for first person).
 
 - **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
-- **Human**: `WASD` walk, `Shift` run (from a standstill it walks a few steps and breaks into the run off a planted
+- **Human**: `WASD` walk, `Shift` jog, `R` sprint (from a standstill it walks a few steps and breaks into the run off a planted
   foot, about 1.5 s after setting off, as people do), `Space` jump (a standing, forward or running jump, whichever
   fits how it is moving), hold `X` to crouch (crouched standing and walking), hold `C` to strafe (keep facing where the
   camera looks, so `A`/`D` side-step and `S` walks backwards), `V` first person: the camera at the eyes (head bob
@@ -189,6 +189,13 @@ current pose + joint velocities ──────────────┘   
   (5 forward / 23 back against 34 / 22), elbows bent more (29 against 16). The rig now swings the arms 2.4x about their
   own average, 2 degrees forward, elbows 15 straighter: swing 52 (32 / 20), elbows 20, 109 steps a minute against the
   walker's 107, trunk, head and hip bob as his.
+- **Running form, crouch and jumps against filmed references**: a real runner and sprinter (side view, the same pose
+  tracker on both): the trunk now leans 4 degrees further into a jog and 11 into a sprint, and the running arms swing
+  wider about their average and further back (the recorded runners' never went behind the body). A game's combat crouch
+  is deeper than the recorded bent-knee walk: crouched, the hips sink 18 cm further and the torso tips 25 degrees
+  forward about them (only what is drawn; the feet stay put, the knees bend to reach them and push out over the toes).
+  Jumps: the best-fitting wind-up of each jump recording, then one picked at random among those within 35% of the best,
+  so the same run-up gives different jumps (3-4 recordings each, standing, walking, jogging, sprinting, each mirrored).
 - **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
   frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5
   frames), is lightly smoothed (Gaussian, 1.2 frames; subject 104: 4), and any burst still jumping over 10 degrees is

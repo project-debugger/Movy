@@ -46,14 +46,14 @@ export class NeuralHuman {
     // moving: walking is the neutral recording, running the rushed one, so the network never averages a relaxed jog's
     // bent arms with a run's stride); this.gaitLabels[gait][label] = target, unlisted labels 0
     this.labels = m.labels;
-    this.gaitLabels = { walk: { run: 0 }, crouch: { run: 0 }, run: { run: 1, 'style:Rushed': 1 }, sprint: { run: 1, 'style:Rushed': 1 }, ...opts.gaitLabels };
+    this.gaitLabels = { walk: { run: 0 }, crouch: { run: 0 }, run: { run: 1, 'style:Rushed': 1 }, jog: { run: 1, 'style:Rushed': 1 }, sprint: { run: 1, 'style:Rushed': 1 }, ...opts.gaitLabels };
     this.scale = opts.scale || 1; this.size = 1.0 * this.scale; // hip height: frames the camera like the animals
     this.root = new THREE.Group(); scene.add(this.root);
     this.style = opts.style || {};
     // motion matching (opts.moves, a MotionDB): real recorded motion instead of the network's poses
     if (opts.moves) {
       this.moves = opts.moves; this.runFrom = 0; this.footRoot = 0; this.straight = 0;
-      this.speeds = { crouch: 0.9, walk: 1.4, run: 3.3, sprint: 4.2, ...opts.speeds };
+      this.speeds = { crouch: 0.9, walk: 1.4, jog: 2.7, run: 3.3, sprint: 4.4, ...opts.speeds };
     }
     if (opts.model) this.rig = new HumanRig(THREE, opts.model, this.root, this.ix, m.start_pose);
     // real recorded motion needs none of the posture help the network's stiff walk gets (lean, wider arm swing, bent elbows)
@@ -118,7 +118,7 @@ export class NeuralHuman {
     // speed averaged over ~0.35 s (walking speed rises and falls 20-30% within each step)
     this.speedAvg = (this.speedAvg ?? 0) + (this.speed - (this.speedAvg ?? 0)) * (1 - Math.exp(-dt / 0.35));
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.hypot(c.move[0], c.move[1]), g = c.gait || 'walk';
-    const fast = g === 'run' || g === 'sprint';
+    const fast = g === 'run' || g === 'jog' || g === 'sprint';
     if (!fast || mag < 0.05) { this.runIn = 0; return g; }
     if (this.runFrom && mag <= 0.6) { this.runIn = 0; return 'walk'; }
     if (!this.runFrom) return g;
@@ -167,7 +167,7 @@ export class NeuralHuman {
     if (this.moves && face !== null) { const off = Math.abs(wrapA(dir - face)), k = clamp((off - 0.5) / 0.7, 0, 1); sp = lerp(sp, Math.min(sp, 0.65 * this.scale), k); }
     // running, the path's direction turns at a limited rate (runTurn rad/s: at 3.5 m/s a curve of ~1.2 m radius), as a
     // runner curves through a turn; asked to turn on the spot at speed the network loses its run
-    if ((g === 'run' || g === 'sprint') && this.runTurn && !face) {
+    if ((g === 'run' || g === 'jog' || g === 'sprint') && this.runTurn && !face) {
       const cur = this.runDir ?? this.yaw, d = wrapA(dir - cur), mx = this.runTurn * (this.dtStep || 1 / 60);
       dir = cur + clamp(d, -mx, mx); this.runDir = dir;
     } else this.runDir = undefined;
@@ -218,7 +218,7 @@ export class NeuralHuman {
       }
       // a jump: the best-matching wind-up among the jump recordings (standing, forward and running jumps: the wanted
       // path picks which); otherwise frames of the wanted kind
-      const [bf, bm, bc] = M.search(q, jump ? null : [mm.f, mm.mir], jump ? JUMP : want);
+      const [bf, bm, bc] = jump ? M.searchVaried(q, JUMP, () => this.rnd()) : M.search(q, [mm.f, mm.mir], want);
       // only move when the match is clearly better than playing on (every move is a blend; most searches should keep
       // the recording going), or when the recording is about to end or is of the wrong kind (crouched when standing up,
       // and back; a jump's recording plays on after landing for as long as it suits)
@@ -266,13 +266,33 @@ export class NeuralHuman {
       if (d > 1e-6) { out[j * 3] = out[p * 3] + ax / d * L; out[j * 3 + 1] = out[p * 3 + 1] + ay / d * L; out[j * 3 + 2] = out[p * 3 + 2] + az / d * L; }
     }
     for (let i = 0; i < P * 3; i++) mm.outV[i] = (out[i] - mm.out[i]) / dt;
-    mm.out = out; this.pose = out;
+    mm.out = out; this.pose = this.crouchDeep(out, M.tag[mm.f] === CROUCH, dt);
     this.contacts = M.contacts(mm.f, mm.mir).map(Number);
     for (let k = 0; k < 4; k++) this.cS[k] += (this.contacts[k] - this.cS[k]) * (1 - Math.exp(-dt / 0.03));
     this.rootVel = [(this.pos[0] - ox) / dt, (this.pos[1] - oz) / dt]; this.speed = Math.hypot(this.rootVel[0], this.rootVel[1]);
     this.stillW += ((des.moving || mm.lock !== null ? 0 : 1) - this.stillW) * (1 - Math.exp(-dt / 0.2));
     const w = this.toWorldPose();
     this.world = this.plantFeet(w, dt);
+  }
+  // A game's combat crouch is deeper than the recorded bent-knee walk (hips ~9 cm below standing, torso upright): while
+  // crouched the hips sink a further crouchDrop (m) and the torso tips crouchLean (degrees) forward about them, eased in
+  // and out over ~0.2 s; the feet stay where they are and the leg solver bends the knees to reach them. (The pose that
+  // is matched against stays the recorded one: this layer only changes what is drawn.)
+  crouchDeep(pose, on, dt) {
+    this.crouchW = (this.crouchW ?? 0) + ((on ? 1 : 0) - (this.crouchW ?? 0)) * (1 - Math.exp(-dt / 0.2));
+    const w = this.crouchW; if (w < 1e-3) return pose;
+    const ix = this.ix, P = this.P, out = Float32Array.from(pose), drop = (this.crouchDrop ?? 0.18) * w, th = (this.crouchLean ?? 25) * w * Math.PI / 180;
+    const legs = this.legSet || (this.legSet = new Set(['LeftKnee', 'LeftAnkle', 'LeftToe', 'LeftToeEnd', 'RightKnee', 'RightAnkle', 'RightToe', 'RightToeEnd'].map((n) => ix[n])));
+    const hipsSet = this.hipsSet || (this.hipsSet = new Set(['Hips', 'LeftHip', 'RightHip'].map((n) => ix[n])));
+    const h = ix.Hips * 3, hy = out[h + 1] - drop, hz = out[h + 2], c = Math.cos(th), sn = Math.sin(th);
+    for (let j = 0; j < P; j++) {
+      if (legs.has(j)) continue;
+      out[j * 3 + 1] -= drop;
+      if (hipsSet.has(j)) continue;
+      const y = out[j * 3 + 1] - hy, z = out[j * 3 + 2] - hz; // tip forward (+z) about the hips
+      out[j * 3 + 1] = hy + y * c - z * sn; out[j * 3 + 2] = hz + z * c + y * sn;
+    }
+    return out;
   }
   step(dt) {
     if (this.moves) { this.mmStep(dt); return; }
@@ -520,8 +540,10 @@ export class NeuralHuman {
       // the knee bends toward where the recorded / predicted knee is, plus a little of the body's forward: on a nearly
       // straight leg the knee lies almost on the hip-ankle line and its sideways direction is noise; alone it flicked
       // the knee sideways or backwards for a frame or two (leg snaps up to ~1000 m/s^2 in turns)
-      const fb = 0.15 * l1;
-      const px = Kx - Hx + Math.sin(this.yaw) * fb, py = Ky - Hy, pz = Kz - Hz + Math.cos(this.yaw) * fb, pd = px * nx + py * ny + pz * nz, qx = px - nx * pd, qy = py - ny * pd, qz = pz - nz * pd, qn = Math.hypot(qx, qy, qz) || 1;
+      // (crouched, the knees also push out over the toes, as people crouch; drawn straight from the recorded bent-knee
+      // walk sunk deeper, they caved in and touched)
+      const fb = 0.15 * l1, ko = (this.crouchW ?? 0) * 0.2 * l1 * (side ? -1 : 1);
+      const px = Kx - Hx + Math.sin(this.yaw) * fb + Math.cos(this.yaw) * ko, py = Ky - Hy, pz = Kz - Hz + Math.cos(this.yaw) * fb - Math.sin(this.yaw) * ko, pd = px * nx + py * ny + pz * nz, qx = px - nx * pd, qy = py - ny * pd, qz = pz - nz * pd, qn = Math.hypot(qx, qy, qz) || 1;
       w[k * 3] = Hx + nx * aa + qx / qn * hh; w[k * 3 + 1] = Hy + ny * aa + qy / qn * hh; w[k * 3 + 2] = Hz + nz * aa + qz / qn * hh;
     }
     // feet never below the floor
@@ -603,6 +625,10 @@ export class NeuralHuman {
       look.move = clamp(((this.speedAvg ?? 0) / this.scale - 0.2) / 0.9, 0, 1); look.dt = dt ?? 1 / 60; // 0 standing - 1 at a walk's pace
       look.contacts = this.cS; // heel / ball contacts (smoothed), for the leg muscles
       look.aim = this.aim || 0; // first-person view pitch (set by the game), the upper body follows
+      // running form (motion matching), set against a filmed runner and sprinter: the trunk leans further into a run
+      // (+3 degrees at a jog's pace, +8 at a sprint's), the arms swing wider and further back
+      if (this.moves) { const v = (this.speedAvg ?? 0) / this.scale; look.sprint = clamp((v - 3.4) / 1.0, 0, 1); look.runLean = 4 * clamp((v - 2.0) / 0.8, 0, 1) + 7 * look.sprint;
+        look.runArms = this.runArms || (this.runArms = { gain: 1.9, back: 18, sprintGain: 1.3, sprintBack: 12 }); }
       this.rig.pose(W, look, this.grip); return;
     }
     const T = this.tmp, S = this.scale, V = (j, out) => out.set(W[j * 3], W[j * 3 + 1], W[j * 3 + 2]);

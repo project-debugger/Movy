@@ -161,6 +161,22 @@ export class MotionDB {
     }
     return [best >> 1, best & 1, bc];
   }
+  // variety: the best entry of each recording of the wanted kind, then one picked at random among those within `slack`
+  // of the best (several jumps fit a run-up about equally well; always taking the single best played the same jump
+  // every time). rnd: a () => [0, 1) function.
+  searchVaried(q, want, rnd, slack = 1.35) {
+    const qn = this.qn || (this.qn = new Float32Array(D)), feat = this.feat, ok = this.ok;
+    for (let d = 0; d < D; d++) qn[d] = (q[d] - this.mean[d]) * this.scale[d];
+    const allow = want === JUMP ? this.jumpStart : this.tag, wv = want === JUMP ? 1 : want, per = new Map();
+    for (let e = 0, n = this.F * 2; e < n; e++) {
+      const f = e >> 1; if (!ok[f] || allow[f] !== wv) continue;
+      let c = 0; const o = e * D; for (let d = 0; d < D; d++) { const t = feat[o + d] - qn[d]; c += t * t; }
+      const k = this.clipOf[f] * 2 + (e & 1), b = per.get(k); if (!b || c < b[2]) per.set(k, [f, e & 1, c]);
+    }
+    if (!per.size) return [-1, 0, Infinity];
+    const all = [...per.values()].sort((a, b) => a[2] - b[2]), good = all.filter((x) => x[2] <= all[0][2] * slack + 0.05);
+    return good[Math.floor(rnd() * good.length) % good.length];
+  }
 }
 
 // critically damped decay of an offset (x) and its velocity (v) with the given half-life (s)

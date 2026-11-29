@@ -263,7 +263,7 @@ export class HumanRig {
     // walking posture: the network's walk averages 100STYLE's upright, slow-walking actor with CMU's walkers and comes
     // out stiff (trunk 2 degrees off vertical, against 7-10 in CMU's recordings): moving, the trunk leans into the
     // walk, a little more low in the back than at the shoulders (fading as a run's own lean takes over)
-    const mv = look?.move ?? 0, lean = (this.posture.lean * mv * (1 - 0.5 * grip)) * Math.PI / 180;
+    const mv = look?.move ?? 0, lean = (this.posture.lean * mv * (1 - 0.5 * grip) + (look?.runLean || 0)) * Math.PI / 180; // (runLean: forward lean of a run, degrees)
     if (lean) {
       const left = t[0].set(1, 0, 0).applyQuaternion(qW.pelvis);
       for (const [n, k] of [['spine_01', 0.45], ['spine_02', 0.75], ['spine_03', 1], ['neck_01', 1], ['head', 1], ['clavicle_l', 1], ['clavicle_r', 1]]) qW[n].premultiply(this.q1.setFromAxisAngle(left, k * lean));
@@ -356,11 +356,16 @@ export class HumanRig {
       // walking, the arms swing wider about their own average (the network swings them through ~21 degrees, the
       // recorded walkers 20-39) and the elbows bend a little more (15 degrees against 29): hanging nearly still and
       // straight they looked stiff
-      if (mv > 0) {
+      if (mv > 0 || (look?.runArms && grip > 0)) {
         const left = t[9].set(1, 0, 0).applyQuaternion(qW.spine_03), up = this.tmp[1].set(0, 1, 0).applyQuaternion(qW.spine_03), fw = this.tmp[2].set(0, 0, 1).applyQuaternion(qW.spine_03);
         const ua = el.clone().sub(sh).normalize(), ang = Math.atan2(ua.dot(fw), -ua.dot(up)), am = this.armMean || (this.armMean = {});
         am[sd] = am[sd] === undefined ? ang : am[sd] + (ang - am[sd]) * (1 - Math.exp(-(look?.dt ?? 1 / 60) / 0.8));
-        const k = mv * (1 - grip), d = (this.posture.swing - 1) * (ang - am[sd]) * k + (this.posture.fwd || 0) * k * Math.PI / 180;
+        const k = mv * (1 - grip);
+        let d = (this.posture.swing - 1) * (ang - am[sd]) * k + (this.posture.fwd || 0) * k * Math.PI / 180;
+        // running (look.runArms = { gain, back } at a sprint's share look.sprint): measured against a filmed runner and
+        // sprinter, the recorded runners' arms swung too little and never behind the body (35 degrees, 47 forward / 12
+        // forward, against 62: 48 / 14 back running, 153: 104 / 49 back sprinting): wider about their average, centred back
+        if (look?.runArms && grip > 0) { const ra = look.runArms, sp = look.sprint || 0; d += grip * mv * ((ra.gain + ra.sprintGain * sp - 1) * (ang - am[sd]) - (ra.back + ra.sprintBack * sp) * Math.PI / 180); }
         const r1 = this.q2.setFromAxisAngle(left, -d);
         el = el.sub(sh).applyQuaternion(r1).add(sh); wr = wr.sub(sh).applyQuaternion(r1).add(sh); we = we.sub(sh).applyQuaternion(r1).add(sh);
         const r2 = this.q2.setFromAxisAngle(left, -this.posture.elbow * k * Math.PI / 180);
