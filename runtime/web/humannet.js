@@ -165,14 +165,24 @@ export class NeuralHuman {
     let dir = Math.atan2(c.move[0], c.move[1]);
     // motion matching: side and back steps go at the recorded side-steppers' pace (~0.6 m/s); asked for more, the body
     // was dragged faster than its feet stepped
-    if (this.moves && face !== null) { const off = Math.abs(wrapA(dir - face)), k = clamp((off - 0.5) / 0.7, 0, 1); sp = lerp(sp, Math.min(sp, 0.65 * this.scale), k); }
+    // (with the side-stepping run and backward jog recorded too: walking ~1.0 m/s sideways and ~0.85 back, jogging ~1.6
+    // sideways and ~1.25 back)
+    if (this.moves && face !== null) {
+      const off = Math.abs(wrapA(dir - face)), k = clamp((off - 0.5) / 0.7, 0, 1), back = clamp((off - 2.0) / 0.6, 0, 1), fast = g === 'jog' || g === 'run' || g === 'sprint';
+      const cap = lerp(fast ? 1.6 : 1.0, fast ? 1.25 : 0.85, back) * this.scale; sp = lerp(sp, Math.min(sp, cap), k);
+    }
     // running, the path's direction turns at a limited rate (runTurn rad/s: at 3.5 m/s a curve of ~1.2 m radius), as a
     // runner curves through a turn; asked to turn on the spot at speed the network loses its run
     if ((g === 'run' || g === 'jog' || g === 'sprint') && this.runTurn && !face) {
       const cur = this.runDir ?? this.yaw, d = wrapA(dir - cur), mx = this.runTurn * (this.dtStep || 1 / 60);
       dir = cur + clamp(d, -mx, mx); this.runDir = dir;
     } else this.runDir = undefined;
-    return { v: [Math.sin(dir) * sp, Math.cos(dir) * sp], yaw: face ?? dir, moving: true };
+    // moving diagonally forward while facing a direction (strafing, first person), the hips turn most of the way
+    // toward the travel (70%) and the upper body twists back to face it (this.aimYaw, applied by the rig): a forward walk
+    // then carries the diagonal on its own feet; nobody records walking diagonally sideways, and the side-steps slid
+    let yaw = face ?? dir; this.aimYaw = 0;
+    if (this.moves && face !== null) { const off = wrapA(dir - face), w = clamp((1.25 - Math.abs(off)) / 0.35, 0, 1) * clamp(Math.abs(off) / 0.15, 0, 1); yaw = face + off * 0.7 * w; this.aimYaw = -off * 0.7 * w; }
+    return { v: [Math.sin(dir) * sp, Math.cos(dir) * sp], yaw, moving: true };
   }
   // ---------------------------------------------------------------- motion matching
   mmReset() {
@@ -655,6 +665,7 @@ export class NeuralHuman {
       look.move = clamp(((this.speedAvg ?? 0) / this.scale - 0.2) / 0.9, 0, 1); look.dt = dt ?? 1 / 60; // 0 standing - 1 at a walk's pace
       look.contacts = this.cS; // heel / ball contacts (smoothed), for the leg muscles
       look.aim = this.aim || 0; // first-person view pitch (set by the game), the upper body follows
+      this.aimYawS = (this.aimYawS ?? 0) + ((this.aimYaw || 0) - (this.aimYawS ?? 0)) * (1 - Math.exp(-(dt ?? 1 / 60) / 0.15)); look.aimYaw = this.aimYawS;
       // the spine's own dynamics: the chest leans into speeding up (forward) and slowing down (back), and into a turn
       // (toward its inside, more at speed: the centripetal pull), on an underdamped spring (~2.2 Hz, damping 0.45) so it
       // overshoots a little and settles, as a real torso does

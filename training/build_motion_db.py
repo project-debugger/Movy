@@ -54,6 +54,8 @@ SELECTION = (
     + [(f"CMU_127_{i:02d}_run.bvh", 0, None) for i in r2(3, 20)]
     + [(f"CMU_104_{i:02d}_run.bvh", 0, None) for i in (6, 8, 9, 10, 53, 54, 56, 57)]  # (noisy feet: filtered harder below)
     + [("Neutral_ID.bvh", 0, 1500), ("Neutral_SW.bvh", 0, 900)]
+    # faster strafing and backing up: 100STYLE's side-stepping run (to ~1.7 m/s), backward walk and backward jog
+    + [("Neutral_SR.bvh", 0, None), ("Neutral_BW.bvh", 0, 1800), ("Neutral_BR.bvh", 0, 2400)]
     + [("BentKnees_ID.bvh", 0, None), ("BentKnees_FW.bvh", 0, 1800), ("BentKnees_TR1.bvh", 0, 2400), ("BentKnees_BW.bvh", 0, 1200),
        ("BentKnees_SW.bvh", 0, 1200)]
 )
@@ -96,14 +98,15 @@ def main() -> int:
     ap.add_argument("--actions", default=str(Path(__file__).resolve().parent / "cmu_actions.tsv"), help="jumps and crouch-walks (tagged 'jump' / 'crouch')")
     ap.add_argument("--out", default="models/Movy-Moves.gguf")
     a = ap.parse_args()
-    clips = load_styles(a.data, ["Neutral"], ["FW", "BW", "SW", "ID", "TR1", "TR2", "TR3"])
+    clips = load_styles(a.data, ["Neutral"], ["FW", "BW", "SW", "ID", "TR1", "TR2", "TR3", "SR", "BR"])
     names = clips[0][1].names; ix = {n: i for i, n in enumerate(names)}; P = len(names)
-    cmu, rt = load_cmu(a.cmu, a.cmu_select, clips[0][1], np.concatenate([c[2] for c in clips]), loops=8.0)
+    calib = [c for c in clips if not c[0].endswith(('_SR.bvh', '_BR.bvh'))]  # (the CMU retarget's calibration as before)
+    cmu, rt = load_cmu(a.cmu, a.cmu_select, clips[0][1], np.concatenate([c[2] for c in calib]), loops=8.0)
     acts, _ = load_cmu(a.cmu, a.actions, clips[0][1], None, rt=rt)
     crouch = load_styles(a.data, ["BentKnees"], ["FW", "BW", "SW", "ID", "TR1"])
     pool = {c[0]: c[2] for c in clips + crouch + cmu + acts}
     selection = list(SELECTION) + [(c[0], 0, None) for c in acts]
-    sgn = th.facing_sign(clips + cmu, ix)  # (from the locomotion: jumps and crouches would only blur it)
+    sgn = th.facing_sign(calib + cmu, ix)  # (from the locomotion: jumps and crouches would only blur it)
     # relaxed shoulders: 100STYLE's walking collarbone elevation (body frame), the reference CMU's are brought down to
     elev = lambda L, sd: np.degrees(np.arctan2(L[:, ix[f"{sd}Shoulder"], 1] - L[:, ix[f"{sd}Collar"], 1],
                                                np.abs(L[:, ix[f"{sd}Shoulder"], 0] - L[:, ix[f"{sd}Collar"], 0])))

@@ -205,7 +205,11 @@ export class HumanRig {
       }
     }
     const q = (a, f) => { a.sort((x, y) => x - y); return a.length ? a[Math.floor(a.length * f)] : 0.1; };
-    this.colR = { torso: q(d.torso, 0.75), thigh: (q(d.thigh_l, 0.55) + q(d.thigh_r, 0.55)) / 2 }; // (thighs: the median-ish, the bone also carries the hip and buttock)
+    // (thighs: the median-ish, the bone also carries the hip and buttock; and 80% of that: the jeans hang loose over the
+    // leg, and a hand brushing past them is pressed in by the soft body rather than pushed out, the arms swinging wide)
+    // (the torso likewise 80%: a single capsule from hips to neck is as wide at the waist as at the chest, and kept the
+    // walking hands ~5 cm further out than they swing)
+    this.colR = { torso: 0.8 * q(d.torso, 0.75), thigh: 0.8 * (q(d.thigh_l, 0.55) + q(d.thigh_r, 0.55)) / 2 };
   }
   // keep a point (a hand, a wrist, an elbow) outside the body's capsules (world space, from the posed joints G); r: the
   // point's own radius. Returns how far it was pushed.
@@ -380,6 +384,12 @@ export class HumanRig {
       const f = look.face ?? 0, left = t[0].set(Math.cos(f), 0, -Math.sin(f));
       for (const [n, k] of [['spine_02', 0.1], ['spine_03', 0.22], ['neck_01', 0.5], ['head', 1]]) qW[n].premultiply(this.q1.setFromAxisAngle(left, look.aim * k));
     }
+    // the upper body twisting back to face where it looks while the hips point along a diagonal (look.aimYaw, radians):
+    // shared up the spine, the shoulders and head turning most
+    if (look?.aimYaw) {
+      const up = t[0].set(0, 1, 0);
+      for (const [n, k] of [['spine_01', 0.2], ['spine_02', 0.45], ['spine_03', 0.75], ['clavicle_l', 0.75], ['clavicle_r', 0.75], ['neck_01', 0.9], ['head', 1]]) qW[n].premultiply(this.q1.setFromAxisAngle(up, look.aimYaw * k));
+    }
     // pelvis placed so the character's hip joints sit on the network's
     const mid = G('LeftHip').add(G('RightHip')).multiplyScalar(0.5); mid.y += this.hipDrop;
     const pelvisPos = mid.add(t[2].copy(this.pelvisFromHips).applyQuaternion(qW.pelvis));
@@ -466,7 +476,7 @@ export class HumanRig {
         for (let it = 0; it < 3; it++) {
           const du = e1.clone().sub(sh).normalize(), df = w1.clone().sub(e1).normalize(), dh2 = h1.clone().sub(w1).normalize(), [lu, lf, lh] = al[sd];
           const hc = sh.clone().addScaledVector(du, lu).addScaledVector(df, lf).addScaledVector(dh2, lh * 0.6), hp = hc.clone();
-          const ec = sh.clone().addScaledVector(du, lu), ep = ec.clone(), pushH = this.pushOut(hp, G, 0.035), pushE = this.pushOut(ep, G, 0.045);
+          const ec = sh.clone().addScaledVector(du, lu), ep = ec.clone(), pushH = this.pushOut(hp, G, 0.02), pushE = this.pushOut(ep, G, 0.04);
           if (!(pushH > 0) && !(pushE > 0)) break;
           const r = pushH >= pushE ? this.q2.setFromUnitVectors(hc.sub(sh).normalize(), hp.sub(sh).normalize()) : this.q2.setFromUnitVectors(ec.sub(sh).normalize(), ep.sub(sh).normalize());
           target.premultiply(r); for (const v of [e1, w1, h1]) v.sub(sh).applyQuaternion(r).add(sh);

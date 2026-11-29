@@ -221,6 +221,14 @@ current pose + joint velocities ──────────────┘   
   (hand, and forearm half as much; now 0-13 degrees). The hand stays in line with the forearm; the model's splayed
   fingers close together and the thumb rests along the index finger; the fingers barely flick with the swing. Crouched,
   the arms hang nearly straight.
+- **Strafing**: 100STYLE's side-stepping run, backward walk and backward jog are in the database too: side-steps ~1.0
+  m/s walking and ~1.6 jogging, backing up ~0.85 and ~1.25 (were 0.65 for all). Moving diagonally forward while facing a
+  direction, the hips turn 70% toward the travel and the upper body twists back to face it, so a forward walk carries
+  the diagonal (foot slide 0.36 -> 0.18 m/s). The hands' and body's collision shapes are 80% of the mesh's loose clothes
+  (they had kept the walking hands ~5 cm out from the body: arms swinging wide).
+- **Sound** (`runtime/web/sound.js`, Web Audio, no files): wind (wandering band-passed noise, gusts every 6-14 s, a
+  faint whistle) and footsteps on concrete on every foot's landing (a gritty scuff over a low thump, varied each step,
+  sharper running, softer crouched, padded for paws). `M` or the Sound button mutes.
 - **Camera**: eases toward where it is dragged (~0.08 s; first person ~0.03 s), and its look height follows the body.
 - **Clean feet**: the recordings' foot markers jitter (375 frames where a foot's direction jumped over 8 degrees for a
   frame and back, up to 27; CMU subject 104 throughout). Each foot's direction loses its one-frame spikes (median of 5
