@@ -1,0 +1,5 @@
+// Swift / Objective-C: `import CMovy` (add runtime/c/movy.c to the target, or link libmovy).
+module CMovy {
+    header "../../c/movy.h"
+    export *
+}

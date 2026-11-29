@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Movy human bench</title></head>
+<body>
+<pre id="out">running…</pre>
+<script type="importmap">{ "imports": { "three": "../runtime/web/vendor/three/three.module.min.js", "three/addons/": "../runtime/web/vendor/three/addons/" } }</script>
+<script type="module">
+// Headless check of the human network (run by tools/bench.mjs --page tools/bench_human.html --animals human):
+// per gait (crouch, walk, run, sprint: the controller's own speeds, a run starting from a standstill) and per requested
+// walking speed, the speed reached and how steady it is (sd), flight time (both feet off the ground: running),
+// planted-foot sliding and joint jerk; then a 90 degree turn, a stop, and strafing / walking backwards with a fixed facing.
+import * as THREE from 'three';
+const q = new URLSearchParams(location.search), rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../models/Movy-Humans.gguf', hz = +(q.get('hz') || 60);
+if (q.get('maxlag')) globalThis.MOVY_HUMAN_MAXLAG = +q.get('maxlag');
+const { readMovyNet } = await import(`${rt}/gguf.js`);
+const { DogNet } = await import(`${rt}/animalnet.js`);
+const { NeuralHuman } = await import(`${rt}/humannet.js`);
+try {
+  const buf = await (await fetch(modelUrl.startsWith('/') ? modelUrl : '../' + modelUrl)).arrayBuffer(), { meta, buffer } = readMovyNet(buf);
+  // ?moves=1: the motion-matched human (models/Movy-Moves.gguf) instead of the network
+  let moves = null;
+  if (q.get('moves')) { const { MotionDB, readMovyMoves } = await import(`${rt}/motionmatch.js`); moves = new MotionDB(readMovyMoves(await (await fetch('../models/Movy-Moves.gguf')).arrayBuffer())); }
+  const net = new DogNet(meta, buffer), scene = new THREE.Scene(), h = new NeuralHuman(THREE, scene, net, { moves });
+  let seed = 7; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const ix = h.ix, feet = [ix.LeftAnkle, ix.LeftToe, ix.RightAnkle, ix.RightToe], P = h.P;
+  const costs = [], jerkAll = [], stepJ = [];
+  // jerk of the network's own 60 Hz steps (no interpolation), comparable with the motion capture
+  { const st = h.step.bind(h); let w1 = null, w2 = null, a1 = null; h.step = (dt) => { st(dt); const w = Float32Array.from(h.world);
+    if (w1 && w2) { const A = new Float32Array(w.length); for (let i = 0; i < w.length; i++) A[i] = (w[i] - 2 * w1[i] + w2[i]) * 3600;
+      if (a1) { let s = 0; for (let j = 0; j < P; j++) s += Math.hypot(A[j * 3] - a1[j * 3], A[j * 3 + 1] - a1[j * 3 + 1], A[j * 3 + 2] - a1[j * 3 + 2]) * 60; stepJ.push(s / P); } a1 = A; }
+    w2 = w1; w1 = w; }; h.resetStepJ = () => { w1 = w2 = a1 = null; }; }
+  let prev = null, prev2 = null, prevA = null;
+  const run = (cmd, secs, probe) => {
+    for (let t = 0; t < secs;) {
+      const dt = (1 / hz) * (1 + 0.08 * (rnd() - 0.5)); t += dt;
+      const t0 = performance.now(); h.update(cmd, dt); costs.push(performance.now() - t0);
+      const W = Float32Array.from(h.Wi);
+      if (prev && prev2) { const A = new Float32Array(W.length); for (let i = 0; i < W.length; i++) A[i] = (W[i] - 2 * prev[i] + prev2[i]) / (dt * dt);
+        if (prevA) { let s = 0; for (let j = 0; j < P; j++) s += Math.hypot(A[j * 3] - prevA[j * 3], A[j * 3 + 1] - prevA[j * 3 + 1], A[j * 3 + 2] - prevA[j * 3 + 2]) / dt; jerkAll.push(s / P); } prevA = A; }
+      probe?.(t, dt, W, prev); prev2 = prev; prev = W;
+    }
+  };
+  const tp = () => { h.teleport(0, 0, 0); h.resetStepJ(); prev = prev2 = prevA = null; };
+  const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : NaN; };
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+  const gaits = [];
+  const sd = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
+  for (const g of ['crouch', 'walk', 'run', 'sprint']) {
+    tp(); const j0 = stepJ.length, sp = [], flight = [], slide = [];
+    run({ move: [0, 1], gait: g }, 9, (t, dt, W, Wp) => {
+      if (t < 4) return; sp.push(h.speed); flight.push(h.contacts.every((c) => c < 0.5) ? 1 : 0);
+      if (Wp) feet.forEach((j, k) => { if (h.contacts[k] > 0.9) slide.push(Math.hypot(W[j * 3] - Wp[j * 3], W[j * 3 + 2] - Wp[j * 3 + 2]) / dt); });
+    });
+    gaits.push({ gait: g, asked: h.speeds[g], speed: +med(sp).toFixed(2), sd: +sd(sp).toFixed(2), flight: +mean(flight).toFixed(2), slide: +mean(slide).toFixed(3), stepjerk: +mean(stepJ.slice(j0 + 240)).toFixed(0) });
+  }
+  for (const v of (q.get('speeds') || '0.9,1.2,1.5,1.8').split(',').map(Number)) {
+    tp(); h.speeds.custom = v; const j0 = stepJ.length;
+    run({ move: [0, 0], gait: 'walk' }, 1);
+    const sp = [], flight = [], slide = [];
+    run({ move: [0, 1], gait: 'custom', run: v > 2.6 ? 1 : 0 }, 6, (t, dt, W, Wp) => {
+      if (t < 2) return; sp.push(h.speed);
+      flight.push(h.contacts.every((c) => c < 0.5) ? 1 : 0);
+      if (Wp) feet.forEach((j, k) => { if (h.contacts[k] > 0.9) slide.push(Math.hypot(W[j * 3] - Wp[j * 3], W[j * 3 + 2] - Wp[j * 3 + 2]) / dt); });
+    });
+    gaits.push({ asked: v, speed: +med(sp).toFixed(2), sd: +sd(sp).toFixed(2), flight: +mean(flight).toFixed(2), slide: +mean(slide).toFixed(3), stepjerk: +mean(stepJ.slice(j0 + 120)).toFixed(0) });
+  }
+  // slowing down from a walk: does it keep stepping below the speed it starts from?
+  const slow = [];
+  for (const v of [0.8, 0.6]) {
+    tp(); h.speeds.custom = 1.15; run({ move: [0, 1], gait: 'custom' }, 3); h.speeds.custom = v; const j0 = stepJ.length, sp = [];
+    run({ move: [0, 1], gait: 'custom' }, 5, (t) => { if (t > 2) sp.push(h.speed); });
+    slow.push({ to: v, speed: +med(sp).toFixed(2), stepjerk: +mean(stepJ.slice(j0 + 120)).toFixed(0) });
+  }
+  // responsiveness: 90 degree turn while walking, stop
+  tp(); h.speeds.custom = 1.2; run({ move: [0, 1], gait: 'custom' }, 3);
+  let turn = null; run({ move: [1, 0], gait: 'custom' }, 3, (t) => { if (turn === null && Math.abs(Math.atan2(Math.sin(h.yaw - Math.PI / 2), Math.cos(h.yaw - Math.PI / 2))) < 0.15) turn = t; });
+  const v0 = h.speed; let stop = null; run({ move: [0, 0], gait: 'custom' }, 3, (t) => { if (stop === null && h.speed < 0.1 * v0) stop = t; });
+  // strafing: facing +Z, moving +X (sideways) and -Z (backwards)
+  const strafe = [];
+  for (const [name, mv] of [['side', [1, 0]], ['back', [0, -1]]]) {
+    tp(); h.speeds.custom = 1.1; run({ move: [0, 0], gait: 'walk' }, 1);
+    const dirErr = [], faceErr = [], spd = [], j0 = stepJ.length;
+    run({ move: mv, gait: 'custom', face: [0, 1] }, 5, (t) => { if (t < 2) return; const vd = Math.atan2(h.rootVel[0], h.rootVel[1]), want = Math.atan2(mv[0], mv[1]);
+      dirErr.push(Math.abs(Math.atan2(Math.sin(vd - want), Math.cos(vd - want)))); faceErr.push(Math.abs(Math.atan2(Math.sin(h.yaw), Math.cos(h.yaw)))); spd.push(h.speed); });
+    strafe.push({ name, dir_err_deg: +(med(dirErr) * 57.3).toFixed(0), face_err_deg: +(med(faceErr) * 57.3).toFixed(0), speed: +med(spd).toFixed(2), stepjerk: +mean(stepJ.slice(j0 + 120)).toFixed(0) });
+  }
+  const res = { animal: 'human', frames: costs.length, failures: h.failures || 0, simd: !!net.simd, cost_ms: +mean(costs).toFixed(3), jerk: +mean(jerkAll).toFixed(1), stepjerk: +mean(stepJ).toFixed(1),
+    slow, turn_s: turn === null ? null : +turn.toFixed(2), stop_s: stop === null ? null : +stop.toFixed(2), gaits, strafe, modelBytes: buf.byteLength };
+  window.RESULT = res; document.getElementById('out').textContent = JSON.stringify(res, null, 1);
+} catch (e) { window.RESULT = { error: String(e && e.stack || e) }; document.getElementById('out').textContent = window.RESULT.error; }
+</script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 Movy
-Code: Apache License 2.0 (LICENSE). Model weights: CC BY-NC 4.0 (MODEL_LICENSE).
+Code: Apache License 2.0 (LICENSE). Model weights (MODEL_LICENSE): animals (models/Movy-Animals.gguf) CC BY-NC 4.0,
+humans (models/Movy-Humans.gguf) CC BY 4.0.
 
 ---------------------------------------------------------------------------------------------------
 Training data (the model weights are derived from it)
@@ -10,8 +11,28 @@ Training data (the model weights are derived from it)
   Licence: CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/)
   Not redistributed here. training/dogdata.py names the download.
 
-The network design follows the same paper (gating network blending expert MLPs). The implementation
-in this repository (training/train_mann.py, runtime/web/animalnet.js) is original.
+  Human motion capture (models/Movy-Humans.gguf), from "100STYLE": the Neutral and Rushed styles
+  Ian Mason, Sebastian Starke, Taku Komura. "Real-Time Style Modelling of Human Locomotion via Feature-Wise
+  Transformations and Local Motion Phases". I3D 2022.
+  https://zenodo.org/records/8127870
+  Licence: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  Not redistributed here. training/humandata.py names the download.
+
+  Human motion capture (models/Movy-Humans.gguf): walks, jogs and runs (training/cmu_locomotion.tsv) from the
+  CMU Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu
+  "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from
+  NSF EIA-0196217." The database is free for use in research and commercial projects; BVH conversion by
+  Bruce Hahne (cgspeed), read from the mirror https://github.com/una-dinosauria/cmu-mocap.
+  Not redistributed here. training/cmudata.py names the download.
+
+  Human motion database (models/Movy-Moves.gguf, built by training/build_motion_db.py): joint positions retargeted
+  from the two sources above, redistributed in that form: CMU subjects 16, 35, 69, 104, 127 (walks, runs, starts and
+  stops; jumps: 16_01-07, 09, 10 and 127_21, 22, 25-28) and 100STYLE Neutral (standing, side steps) and BentKnees
+  (crouched standing and walking), CC BY 4.0. See MODEL_LICENSE.
+
+The network design follows the MANN paper (gating network blending expert MLPs). The implementation
+in this repository (training/train_mann.py, training/train_human.py, runtime/web/animalnet.js,
+runtime/web/humannet.js) is original.
 
 ---------------------------------------------------------------------------------------------------
 Animal models (assets/models/), from Sketchfab via the Objaverse mirror on Hugging Face, re-packed
@@ -26,19 +47,34 @@ skins and materials unchanged).
                 https://sketchfab.com/3d-models/4e37c303f8a241aaa2511bd9f3019273
   cat.glb       "Cat - Walking" by pamoan10, CC BY-NC 4.0 (non-commercial)
                 https://sketchfab.com/3d-models/827aa2c7951747599629700703050673
-  horse.glb     "Horse" by alainsorazu, CC BY-SA 4.0 (the re-packed file is shared under CC BY-SA 4.0)
-                https://sketchfab.com/3d-models/bef74ed402cc40e996eea028668d3c1c
   bear.glb      "Bear" by Nyilonelycompany, CC BY 4.0
                 https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27
-  elephant.glb  "walking elephant" by syaharanichan, CC BY 4.0
-                https://sketchfab.com/3d-models/2705e7483341479e8015d996cd766611
-  tiger.glb     "Running Tiger" by francescolima74, CC BY 4.0
-                https://sketchfab.com/3d-models/fc2c7fd74dd04e39935803b884c77258
-  jaguar.glb    "jaguar" by Ear.Rodriguez, CC BY 4.0
-                https://sketchfab.com/3d-models/91c61c329d2a4668816f81f08dfcd492
   rabbit.glb    "Rabbit Rigged" by FourthGreen, CC BY 4.0
                 https://sketchfab.com/3d-models/e7213589744d436b9d96e2dbb31198a5
 
 ---------------------------------------------------------------------------------------------------
+Human character (assets/models/human.glb), built with tools/make_human_model.py from MakeHuman assets,
+all CC0 1.0 (public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/):
+  - hm08 base mesh, "game_engine" skeleton and skin weights: MPFB2, https://github.com/makehumancommunity/mpfb2
+  - body shape targets: the makehuman package (PyPI), https://github.com/makehumancommunity/makehuman
+  - skin young_caucasian_male, clothes male_casualsuit06 and shoes05, hair short02, eyes low-poly (brown),
+    eyebrow001, eyelashes01: the MakeHuman system assets pack,
+    https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html
+  Copyright holders at the CC0 release: Data Collection AB, Joel Palmius, Jonas Hauquier. MakeHuman is a trademark
+  of its owners (CC0 does not cover trademarks): the MakeHuman logo printed on the t-shirt texture was painted out.
+  The built file is shared under CC0 1.0 as well.
+
+---------------------------------------------------------------------------------------------------
 three.js (runtime/web/vendor/three/), MIT licence, Copyright 2010-2024 three.js authors
 (runtime/web/vendor/three/LICENSE).
+
+---------------------------------------------------------------------------------------------------
+Sounds (assets/sounds/), all CC0 1.0 (public domain) from OpenGameArt.org, trimmed, levelled and re-encoded:
+  step_concrete_1   "Different steps on wood, stone, leaves, gravel and mud" (stone01) by kdd
+                    https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+  step_concrete_2-5 "Footsteps" (03-06)
+                    https://opengameart.org/content/footsteps-0
+  wind_a, wind_b    "Wind" (Wind, Wind2) by IgnasD
+                    https://opengameart.org/content/wind
+  wind_gust         "wind whoosh loop"
+                    https://opengameart.org/content/wind-whoosh-loop

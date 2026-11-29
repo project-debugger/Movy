@@ -1,0 +1,14 @@
+[package]
+name = "movy"
+version = "1.0.0"
+edition = "2021"
+description = "Realistic human locomotion from real motion capture (motion matching), for games"
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["animation", "locomotion", "motion-matching", "gamedev", "mocap"]
+categories = ["game-development", "simulation"]
+links = "movy"
+build = "build.rs"
+
+[build-dependencies]
+cc = "1"

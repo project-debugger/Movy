@@ -5,6 +5,7 @@
 // Other species reuse the dog-trained motion, re-proportioned to their bodies and time-scaled by size
 // (larger animals step more slowly, as in nature). Bodies are smooth primitives placed on the joints.
 import { SPECIES } from './animals.js';
+import { RabbitGait } from './rabbitgait.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -46,10 +47,18 @@ function simdKernel(net) {
 // few tenths of a second) otherwise fed the network states it never saw and its pose/trajectory feedback diverged.
 const Z_MAX = 8, clampZ = (z) => (z > Z_MAX ? Z_MAX : z < -Z_MAX ? -Z_MAX : z);
 
+// int8 codes -> float32 with one scale per (expert, output): W[k][i][o] = q * scale[k][o]
+function dequant(buf, t, scale) {
+  const [K, I, O] = t.shape, q = new Int8Array(buf, t.offset, K * I * O), out = new Float32Array(K * I * O);
+  for (let k = 0; k < K; k++) for (let i = 0; i < I; i++) { const r = (k * I + i) * O, s = k * O; for (let o = 0; o < O; o++) out[r + o] = q[r + o] * scale[s + o]; }
+  return out;
+}
+
 export class DogNet {
   constructor(meta, buffer) {
     this.meta = meta; const T = {};
-    for (const t of meta.tensors) T[t.name] = { data: half2float(buffer, t.offset, t.shape.reduce((a, b) => a * b, 1)), shape: t.shape };
+    for (const t of meta.tensors) if (t.dtype !== 'i8') T[t.name] = { data: half2float(buffer, t.offset, t.shape.reduce((a, b) => a * b, 1)), shape: t.shape };
+    for (const t of meta.tensors) if (t.dtype === 'i8') T[t.name] = { data: dequant(buffer, t, T[`${t.name}.scale`].data), shape: t.shape };
     this.T = T; this.K = meta.experts; this.H = meta.hidden;
     this.gate = [['gate.0.weight', 'gate.0.bias'], ['gate.2.weight', 'gate.2.bias'], ['gate.4.weight', 'gate.4.bias']].map(([w, b]) => ({ w: T[w].data, b: T[b].data, o: T[w].shape[0], i: T[w].shape[1] }));
     this.layers = [0, 1, 2].map((l) => ({ W: T[`W.${l}`].data, B: T[`B.${l}`].data, i: T[`W.${l}`].shape[1], o: T[`W.${l}`].shape[2] }));
@@ -160,6 +169,8 @@ export class NeuralAnimal {
     this.root = new THREE.Group(); scene.add(this.root);
     if (model) this.root.add(model.group); else this.buildBody();
     this.reset(0, 0, 0);
+    // rabbits: the network steers, the legs and back follow a rabbit's own gait (rabbitgait.js)
+    if (model && this.style.gait === 'rabbit') { this.proc = new RabbitGait(this); this.procW = 0; }
     if (!model) this.dims = this.measureBody(this.world);
   }
   // body blob sizes and anchors from the network's own standing skeleton (yaw 0 faces +Z): the chest reaches just past
@@ -187,8 +198,9 @@ export class NeuralAnimal {
   }
   // ---------------------------------------------------------------- state
   reset(x, z, yaw) {
+    this.prevPos = null; this.rXZ = null;
     const P = this.P, m = this.net.meta;
-    this.pos = [x, z]; this.yaw = yaw; this.rootVel = [0, 0]; this.lieS = 0; this.rearAt = -10;
+    this.pos = [x, z]; this.yaw = yaw; this.rootVel = [0, 0]; this.lieS = 0; this.rearAt = -10; this.moveDir = undefined; this.turnSign = 0;
     // start from a neutral standing pose: the mean pose the network was trained on
     const xm = this.net.xm, poseOff = m.offsets.length * (6 + m.labels.length);
     this.pose = new Float32Array(P * 3); this.vel = new Float32Array(P * 3);
@@ -196,15 +208,17 @@ export class NeuralAnimal {
     this.nL = m.labels.length;
     this.hist = []; for (let k = 0; k < 61; k++) this.hist.push({ x, z, yaw, vx: 0, vz: 0, lab: new Array(this.nL).fill(0) });
     this.future = m.future.map((o) => ({ x: x + Math.sin(yaw) * 0, z, dx: Math.sin(yaw), dz: Math.cos(yaw), vx: 0, vz: 0 }));
-    this.contacts = [1, 1, 1, 1]; this.pawC = this.contacts; this.acc = 0; this.lie = 0; this.jumpAt = -10; this.clock = 0;
+    this.contacts = [1, 1, 1, 1]; this.pawC = this.contacts; this.pawS = [1, 1, 1, 1]; this.prevPawS = [1, 1, 1, 1]; this.pawW = [1, 1, 1, 1]; this.acc = 0; this.lie = 0; this.jumpAt = -10; this.clock = 0;
     this.poseHist = []; this.contactHist = []; // bounding gait: the right legs replay the left legs a few steps later
     this.ground = 0; this.speed = 0;
     this.locks = [0, 1, 2, 3].map(() => ({ on: false, p: null, w: 0, off: [0, 0, 0] }));
-    this.world = this.toWorldPose(); this.prevWorld = this.world;
+    this.world = this.toWorldPose(); this.prevWorld = this.world; this.prev2World = this.world;
     this.tailPts = null; this.mode = 'stand'; this.action = null;
+    if (this.proc) { this.proc.planted = false; this.procW = 0; }
   }
   teleport(x, z, yaw) { this.reset(x / this.scale, z / this.scale, yaw); }
   worldXZ() { return [this.pos[0] * this.scale, this.pos[1] * this.scale]; }
+  renderXZ() { return this.rXZ || this.worldXZ(); }
   dispose() { this.root.removeFromParent(); }
   setVisible(v) { this.root.visible = v; }
   placeFeet() { /* the network plants the feet itself */ }
@@ -223,18 +237,49 @@ export class NeuralAnimal {
     this.cmd = cmd;
     this.acc += dt * this.timeScale;
     const step = 1 / 60; let n = 0;
-    while (this.acc >= step && n < 4) { this.prevWorld = this.world; this.step(step); this.acc -= step; n++; }
+    while (this.acc >= step && n < 4) {
+      this.prev2World = this.prevWorld; this.prevWorld = this.world; this.prevPawS = this.pawS.slice(); this.prevPos = this.pos.slice();
+      this.step(step); this.acc -= step; n++;
+    }
     if (n === 4) this.acc = 0;
     const f = clamp(this.acc / step, 0, 1);
+    // where the body is drawn this frame (between the last two steps), for a camera to follow
+    const pp = this.prevPos || this.pos; this.rXZ = [lerp(pp[0], this.pos[0], f) * this.scale, lerp(pp[1], this.pos[1], f) * this.scale];
+    for (let k = 0; k < 4; k++) this.pawW[k] = lerp(this.prevPawS[k], this.pawS[k], f);
     this.render(this.prevWorld, this.world, f, dt);
+  }
+  // pose between the last two network steps: cubic Hermite with backward-difference tangents, so joint velocities are
+  // continuous across steps (linear blending made every 60 Hz step - ~34 Hz in real time for a horse - a small jolt)
+  interp(A, B, f, out) {
+    const C = this.prev2World || A, f2 = f * f, f3 = f2 * f;
+    const h00 = 2 * f3 - 3 * f2 + 1, h10 = f3 - 2 * f2 + f, h01 = 3 * f2 - 2 * f3, h11 = f3 - f2;
+    for (let i = 0; i < out.length; i++) { const a = A[i], b = B[i]; out[i] = h00 * a + h10 * (a - C[i]) + h01 * b + h11 * (b - a); }
+    return out;
   }
   desired() {
     const c = this.cmd || { move: [0, 0], gait: 'run' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1]));
     const rearing = this.clock - this.rearAt > -0.6 && this.clock - this.rearAt < 1.5; // animals stand still to rear up
-    if (this.lie > 0.5 || mag < 0.05 || rearing) return { v: [0, 0], yaw: this.yaw, moving: false };
+    if (this.lie > 0.5 || mag < 0.05 || rearing) { this.moveDir = undefined; this.turnSign = 0; this.turnW = 0; return { v: [0, 0], yaw: this.yaw, moving: false }; }
     const gait = this.style.maxGait === 'run' && c.gait === 'sprint' ? 'run' : c.gait; // e.g. elephants never gallop
-    const sp = (DOG_SPEED[gait] ?? DOG_SPEED.run) * (this.style.speed || 1) * (gait === 'walk' || gait === 'crouch' ? 1 : mag > 0.6 ? 1 : 0.6);
-    const yaw = Math.atan2(c.move[0], c.move[1]);
+    let sp = (DOG_SPEED[gait] ?? DOG_SPEED.run) * (this.style.speed || 1) * (this.style.gaitSpeed?.[gait] ?? 1) * (gait === 'walk' || gait === 'crouch' ? 1 : mag > 0.6 ? 1 : 0.6);
+    // The wanted direction turns at a limited rate, faster the slower the animal goes (3.5 rad/s standing or walking,
+    // ~2.2 at a trot, 1.6 at a gallop), so asking for a new direction carves a curve (faster from a standstill, the
+    // network spun the body on the spot with its legs barely stepping). An instant reversal asked the network for a path no animal runs: it braked, spun on stiff legs and only
+    // started stepping again once it faced the new way.
+    let yaw = Math.atan2(c.move[0], c.move[1]);
+    const v = Math.hypot(this.rootVel[0], this.rootVel[1]), cur = this.moveDir ?? this.yaw;
+    let d = wrapA(yaw - cur);
+    if (Math.abs(d) > 2.9 && this.turnSign) d = this.turnSign * Math.abs(d); // a U-turn keeps the side it started on
+    // (per network step; big animals step on a slower clock: half made up for, so they carve wider, heavier turns)
+    const rate = clamp(4.5 / Math.max(v, 0.1), 1.6, 3.5) * (this.style.turnRate || 1), mx = rate / 60 / Math.sqrt(this.timeScale);
+    if (Math.abs(d) > mx) { this.turnSign = Math.sign(d); yaw = cur + Math.sign(d) * mx; } else this.turnSign = 0;
+    const dirRate = Math.abs(wrapA(yaw - cur)) * 60;
+    this.turnW = (this.turnW ?? 0) + (dirRate - (this.turnW ?? 0)) * (1 - Math.exp(-1 / 60 / 0.3));
+    this.moveDir = wrapA(yaw);
+    // ...and the animal slows for a tight turn as real ones do (speed x turn rate <= 2.2 body-units/s^2, never below a
+    // walk): the dog data has no gallops round tight circles, and asked for one (a stick held round on a phone) the
+    // network's legs stalled while the body slid on (59% of a galloping circle; now none)
+    sp = Math.min(sp, Math.max(DOG_SPEED.walk * (this.style.speed || 1), 2.2 / Math.max(this.turnW, 0.05)));
     return { v: [Math.sin(yaw) * sp, Math.cos(yaw) * sp], yaw, moving: true };
   }
   step(dt) {
@@ -304,6 +349,16 @@ export class NeuralAnimal {
     for (let i = 0; i < P * 3; i++) nV[i] = Y[r++];
     let vRx = Y[r++], vRz = Y[r++], yawRate = clamp(Y[r++], -6, 6);
     const vm = Math.hypot(vRx, vRz); if (vm > 7) { vRx *= 7 / vm; vRz *= 7 / vm; }
+    // standing still: with no input the network's root keeps creeping at about 0.06 m/s (dog scale; 26 cm in 5 s for
+    // the dog), dragging planted paws along; that creep is removed (none below 0.07 m/s, fading up to 0.17 m/s), so the
+    // animal settles and stays put while its pose keeps breathing and shifting. Real stops are faster and untouched.
+    // (eased in and out over ~0.15 s, so starting an action or a move never snaps the body)
+    const still = !des.moving && sinceJump > 1 ? 1 : 0; // rearing up included: it never carries the body forward
+    this.stillW = (this.stillW ?? 0) + (still - (this.stillW ?? 0)) * (1 - Math.exp(-dt / 0.15));
+    if (this.stillW > 1e-3 && !globalThis.MOVY_NO_STILL) {
+      const k = 1 - this.stillW * (1 - clamp((vm - 0.07) / 0.1, 0, 1)); vRx *= k; vRz *= k;
+      yawRate *= 1 - this.stillW * (1 - clamp((Math.abs(yawRate) - 0.1) / 0.2, 0, 1));
+    }
     // root motion (root frame of t) -> world; the yaw follows the predicted turn rate
     const wvx = c * vRx + s * vRz, wvz = -s * vRx + c * vRz;
     const oldPos = this.pos.slice(), oldYaw = this.yaw;
@@ -322,6 +377,9 @@ export class NeuralAnimal {
       const ago = (n) => this.contactHist[Math.max(0, this.contactHist.length - 1 - n)];
       this.pawC = [this.contacts[0], ago(BOUND_LAG[0])[0], this.contacts[2], ago(BOUND_LAG[1])[2]];
     } else this.pawC = this.contacts;
+    // contact weight for the rig (paw flattening, sole height): the network's contacts can swing from swing to stance in
+    // one step; a short asymmetric filter (lands in ~25 ms, lifts in ~45 ms) keeps the paw's roll continuous
+    for (let k = 0; k < 4; k++) { const c = clamp(this.pawC[k], 0, 1), up = c > this.pawS[k]; this.pawS[k] += (c - this.pawS[k]) * (1 - Math.exp(-dt / (up ? 0.025 : 0.045))); }
     // pose: average of the predicted pose and the previous pose advanced by the predicted velocity
     const prevW = this.toWorldPoseRaw(this.pose, oldPos, oldYaw);
     for (let j = 0; j < P; j++) {
@@ -343,6 +401,19 @@ export class NeuralAnimal {
     if (this.hist.length > 61) this.hist.shift();
     this.speed = Math.hypot(wvx, wvz) * this.timeScale * this.scale; // world m/s (dog units x size, Froude-slowed time)
     this.world = this.plantPaws(this.toWorldPose(), dt / this.timeScale);
+    if (this.proc) this.procPose(dt / this.timeScale);
+  }
+  // rabbit: its own gait for walking and running; the network's pose takes over (cross-faded) for the actions
+  procPose(dtReal) {
+    const sinceJump = this.clock - this.jumpAt, sinceRear = this.clock - this.rearAt;
+    const acting = this.lie > 0.5 || this.lieS > 0.05 || (sinceJump >= 0 && sinceJump < 0.85) || (sinceRear >= 0 && sinceRear < 1.6);
+    this.procW += ((acting ? 0 : 1) - this.procW) * (1 - Math.exp(-dtReal / 0.12));
+    const Wp = this.proc.update(dtReal), Wn = this.world, k = this.procW;
+    if (k < 0.05) this.proc.plantAll(Wn); // keep the gait's paws where the network put them, to blend back without a jump
+    const out = new Float32Array(Wn.length);
+    for (let i = 0; i < out.length; i++) out[i] = Wn[i] + (Wp[i] - Wn[i]) * k;
+    this.world = out;
+    this.pawC = this.pawC.map((c, i) => c + (this.proc.contacts[i] - c) * k);
   }
   toWorldPoseRaw(pose, pos, yaw) {
     const c = Math.cos(yaw), s = Math.sin(yaw), out = new Float32Array(this.P * 3);
@@ -396,7 +467,7 @@ export class NeuralAnimal {
       ['LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftFootEnd'], ['RightUpLeg', 'RightLeg', 'RightFoot', 'RightFootEnd']];
     const G = (j) => [w[j * 3], w[j * 3 + 1], w[j * 3 + 2]], Set3 = (j, v) => { w[j * 3] = v[0]; w[j * 3 + 1] = v[1]; w[j * 3 + 2] = v[2]; };
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], len = (a) => Math.hypot(a[0], a[1], a[2]);
-    const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k], maxLag = 0.1 * this.scale;
+    const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k], maxLag = (globalThis.MOVY_MAXLAG ?? 0.2) * this.scale;
     chains.forEach((names, k) => {
       const [u, kn, an, pw] = names.map((n) => this.ix[n]), L = this.locks[k], c = this.pawC[k], p = G(pw);
       if (!L.on && c > 0.5) { L.on = true; L.p = p.slice(); }
@@ -445,9 +516,9 @@ export class NeuralAnimal {
     if (sp.tusks) this.tusks = [0, 1].map(() => mesh(this.capsule, mat(sp.tusks, 0.4)));
   }
   render(A, B, f, dt) {
-    if (this.model) { const W = this.Wi; for (let i = 0; i < W.length; i++) W[i] = lerp(A[i], B[i], f); if (!globalThis.SOMA_ANIMAL_REST) { this.model.apply(W, this.ix, this.netRest, this.pawC, dt); this.model.body?.update(this.pawC || this.contacts, this.speed, dt); } return; }
-    const T = this.THREE, V = (x, y, z) => new T.Vector3(x, y, z), sp = this.sp;
-    const J = (n) => { const i = this.ix[n] * 3; return V(lerp(A[i], B[i], f), lerp(A[i + 1], B[i + 1], f), lerp(A[i + 2], B[i + 2], f)); };
+    if (this.model) { const W = this.interp(A, B, f, this.Wi); if (!globalThis.SOMA_ANIMAL_REST) { this.model.apply(W, this.ix, this.netRest, this.pawW, dt); this.model.body?.update(this.pawW, this.speed, dt); } return; }
+    const T = this.THREE, V = (x, y, z) => new T.Vector3(x, y, z), sp = this.sp, Wp = this.interp(A, B, f, this.Wp || (this.Wp = new Float32Array(A.length)));
+    const J = (n) => { const i = this.ix[n] * 3; return V(Wp[i], Wp[i + 1], Wp[i + 2]); };
     const limb = (o, a, b, r, flat = 1) => { const d = b.clone().sub(a), len = Math.max(1e-4, d.length()); o.position.copy(a).add(b).multiplyScalar(0.5); o.quaternion.setFromUnitVectors(V(0, 1, 0), d.multiplyScalar(1 / len)); o.scale.set(r, (len + 1.4 * r) / 3, r * flat); };
     const blob = (o, p, rx, ry, rz, dir, up) => { o.position.copy(p); o.scale.set(rx, ry, rz); const z = dir.clone().normalize(), x = up.clone().cross(z).normalize(), y = z.clone().cross(x); o.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x, y, z)); };
     const hips = J('Hips'), head = J('Head'), headEnd = J('HeadEnd');

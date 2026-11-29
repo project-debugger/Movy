@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# local benchmark scratch (tools/bench.mjs)
+tools/.baseline/
+tools/.baseline2/
+tools/.runs/

@@ -1,0 +1,236 @@
+data/002/02_03.bvh	run	run/jog
+data/009/09_01.bvh	run	run
+data/009/09_02.bvh	run	run
+data/009/09_03.bvh	run	run
+data/009/09_04.bvh	run	run
+data/009/09_05.bvh	run	run
+data/009/09_06.bvh	run	run
+data/009/09_07.bvh	run	run
+data/009/09_08.bvh	run	run
+data/009/09_09.bvh	run	run
+data/009/09_10.bvh	run	run
+data/009/09_11.bvh	run	run
+data/016/16_08.bvh	run	run/jog, sudden stop
+data/016/16_35.bvh	run	run/jog
+data/016/16_36.bvh	run	run/jog
+data/016/16_37.bvh	run	run/jog, veer left
+data/016/16_38.bvh	run	run/jog, veer left
+data/016/16_39.bvh	run	run/jog, veer right
+data/016/16_40.bvh	run	run/jog, veer right
+data/016/16_41.bvh	run	run/jog, 90-degree left turn
+data/016/16_42.bvh	run	run/jog, 90-degree left turn
+data/016/16_43.bvh	run	run/jog, 90-degree right turn
+data/016/16_44.bvh	run	run/jog, 90-degree right turn
+data/016/16_45.bvh	run	run/jog
+data/016/16_46.bvh	run	run/jog
+data/016/16_48.bvh	run	run, veer left
+data/016/16_49.bvh	run	run, veer right
+data/016/16_50.bvh	run	run, veer right
+data/016/16_51.bvh	run	run, 90-degree left turn
+data/016/16_52.bvh	run	run, 90-degree left turn
+data/016/16_53.bvh	run	run, 90-degree right turn
+data/016/16_54.bvh	run	run, 90-degree right turn
+data/016/16_55.bvh	run	run
+data/016/16_56.bvh	run	run/jog
+data/016/16_57.bvh	run	run/jog, sudden stop
+data/035/35_17.bvh	run	run/jog
+data/035/35_18.bvh	run	run/jog
+data/035/35_19.bvh	run	run/jog
+data/035/35_20.bvh	run	run/jog
+data/035/35_21.bvh	run	run/jog
+data/035/35_22.bvh	run	run/jog
+data/035/35_23.bvh	run	run/jog
+data/035/35_24.bvh	run	run/jog
+data/035/35_25.bvh	run	run/jog
+data/035/35_26.bvh	run	run/jog
+data/038/38_03.bvh	run	run around in a circle
+data/127/127_03.bvh	run	Run
+data/127/127_04.bvh	run	Walk to Run
+data/127/127_05.bvh	run	Run to Quick Stop
+data/127/127_06.bvh	run	Run
+data/127/127_07.bvh	run	Run
+data/127/127_08.bvh	run	Run
+data/127/127_09.bvh	run	Run Right
+data/127/127_10.bvh	run	Run Right
+data/127/127_11.bvh	run	Run Left
+data/127/127_12.bvh	run	Run Left
+data/127/127_13.bvh	run	Run Side Step Left
+data/127/127_14.bvh	run	Run Side Step Right
+data/127/127_15.bvh	run	Run Turn Left
+data/127/127_16.bvh	run	Run Turn Right
+data/127/127_17.bvh	run	Run Stop Run
+data/127/127_18.bvh	run	Run Stop Run
+data/127/127_19.bvh	run	Run Quick Stop Run
+data/127/127_20.bvh	run	Run Quick Stop Run
+data/127/127_21.bvh	run	Run Jump Stop Run
+data/127/127_22.bvh	run	Run Jump Stop Run
+data/128/128_02.bvh	run	Run Left
+data/128/128_03.bvh	run	Run Right
+data/128/128_05.bvh	run	Run Stop Run
+data/128/128_06.bvh	run	Run Stop Run
+data/104/104_01.bvh	run	JogThrough
+data/104/104_04.bvh	run	JogThrough
+data/104/104_06.bvh	run	StartJog
+data/104/104_08.bvh	run	StartJog
+data/104/104_09.bvh	run	JogStop
+data/104/104_10.bvh	run	JogStop
+data/104/104_37.bvh	run	RunThrough
+data/104/104_48.bvh	run	RunThrough
+data/104/104_53.bvh	run	StartRun
+data/104/104_54.bvh	run	StartRun
+data/104/104_55.bvh	run	StartRun
+data/104/104_56.bvh	run	RunStop
+data/104/104_57.bvh	run	RunStop
+data/102/102_10.bvh	run	RunningNoBall
+data/078/78_12.bvh	run	RunningNoBall     CleanedGRS
+data/002/02_01.bvh	walk	walk
+data/002/02_02.bvh	walk	walk
+data/007/07_01.bvh	walk	walk
+data/007/07_02.bvh	walk	walk
+data/007/07_03.bvh	walk	walk
+data/007/07_04.bvh	walk	slow walk
+data/007/07_05.bvh	walk	slow walk
+data/007/07_06.bvh	walk	walk
+data/007/07_07.bvh	walk	walk
+data/007/07_08.bvh	walk	walk
+data/007/07_09.bvh	walk	walk
+data/007/07_10.bvh	walk	walk
+data/007/07_11.bvh	walk	walk
+data/007/07_12.bvh	walk	brisk walk
+data/008/08_01.bvh	walk	walk
+data/008/08_02.bvh	walk	walk
+data/008/08_03.bvh	walk	walk
+data/008/08_04.bvh	walk	slow walk
+data/008/08_05.bvh	walk	walk/stride
+data/008/08_06.bvh	walk	walk
+data/008/08_08.bvh	walk	walk
+data/008/08_09.bvh	walk	walk
+data/008/08_10.bvh	walk	walk
+data/008/08_11.bvh	walk	slow walk/stride
+data/016/16_11.bvh	walk	walk, veer left
+data/016/16_12.bvh	walk	walk, veer left
+data/016/16_13.bvh	walk	walk, veer right
+data/016/16_14.bvh	walk	walk, veer right
+data/016/16_15.bvh	walk	walk
+data/016/16_16.bvh	walk	walk
+data/016/16_17.bvh	walk	walk, 90-degree left turn
+data/016/16_18.bvh	walk	walk, 90-degree left turn
+data/016/16_19.bvh	walk	walk, 90-degree right turn
+data/016/16_20.bvh	walk	walk, 90-degree right turn
+data/016/16_21.bvh	walk	walk
+data/016/16_22.bvh	walk	walk
+data/016/16_23.bvh	walk	walk, veer left
+data/016/16_24.bvh	walk	walk, veer left
+data/016/16_25.bvh	walk	walk, veer right
+data/016/16_26.bvh	walk	walk, veer right
+data/016/16_27.bvh	walk	walk, 90-degree left turn
+data/016/16_28.bvh	walk	walk, 90-degree left turn
+data/016/16_29.bvh	walk	walk, 90-degree right turn
+data/016/16_30.bvh	walk	walk, 90-degree right turn
+data/016/16_31.bvh	walk	walk
+data/016/16_32.bvh	walk	walk
+data/016/16_33.bvh	walk	slow walk, stop
+data/016/16_34.bvh	walk	slow walk, stop
+data/016/16_47.bvh	walk	walk
+data/016/16_58.bvh	walk	walk
+data/035/35_01.bvh	walk	walk
+data/035/35_02.bvh	walk	walk
+data/035/35_03.bvh	walk	walk
+data/035/35_04.bvh	walk	walk
+data/035/35_05.bvh	walk	walk
+data/035/35_06.bvh	walk	walk
+data/035/35_07.bvh	walk	walk
+data/035/35_08.bvh	walk	walk
+data/035/35_09.bvh	walk	walk
+data/035/35_10.bvh	walk	walk
+data/035/35_11.bvh	walk	walk
+data/035/35_12.bvh	walk	walk
+data/035/35_13.bvh	walk	walk
+data/035/35_14.bvh	walk	walk
+data/035/35_15.bvh	walk	walk
+data/035/35_16.bvh	walk	walk
+data/035/35_28.bvh	walk	walk
+data/035/35_29.bvh	walk	walk
+data/035/35_30.bvh	walk	walk
+data/035/35_31.bvh	walk	walk
+data/035/35_32.bvh	walk	walk
+data/035/35_33.bvh	walk	walk
+data/035/35_34.bvh	walk	walk
+data/038/38_01.bvh	walk	walk
+data/038/38_02.bvh	walk	walk
+data/038/38_04.bvh	walk	walk around, frequent turns, cyclic walk along a line
+data/039/39_01.bvh	walk	walk
+data/039/39_02.bvh	walk	walk
+data/039/39_03.bvh	walk	walk
+data/039/39_04.bvh	walk	walk
+data/039/39_05.bvh	walk	walk
+data/039/39_06.bvh	walk	walk
+data/039/39_07.bvh	walk	walk
+data/039/39_08.bvh	walk	walk
+data/039/39_09.bvh	walk	walk
+data/039/39_10.bvh	walk	walk
+data/039/39_11.bvh	walk	walk forward, turn around, walk back
+data/039/39_12.bvh	walk	walk
+data/039/39_13.bvh	walk	walk
+data/039/39_14.bvh	walk	walk
+data/069/69_01.bvh	walk	walk forward
+data/069/69_02.bvh	walk	walk forward
+data/069/69_03.bvh	walk	walk forward
+data/069/69_04.bvh	walk	walk forward
+data/069/69_05.bvh	walk	walk forward
+data/069/69_06.bvh	walk	walk and turn (repeated)
+data/069/69_07.bvh	walk	walk and turn (repeated)
+data/069/69_08.bvh	walk	walk and turn (repeated)
+data/069/69_09.bvh	walk	walk and turn (repeated)
+data/069/69_10.bvh	walk	walk and turn (repeated)
+data/069/69_11.bvh	walk	walk and turn (repeated)
+data/069/69_12.bvh	walk	walk and turn both directions (repeated)
+data/069/69_13.bvh	walk	walk, turn in place (repeated)
+data/069/69_14.bvh	walk	walk, turn in place (repeated)
+data/069/69_15.bvh	walk	walk, turn in place (repeated)
+data/069/69_16.bvh	walk	turn in place
+data/069/69_17.bvh	walk	turn in place
+data/069/69_18.bvh	walk	turn in place (opposite direction)
+data/069/69_19.bvh	walk	turn in place (opposite direction)
+data/069/69_20.bvh	walk	walk forward 90 degree right turn
+data/069/69_21.bvh	walk	walk forward 90 degree right turn
+data/069/69_22.bvh	walk	walk forward 90 degree right turn
+data/069/69_23.bvh	walk	walk forward 90 degree right turn
+data/069/69_24.bvh	walk	walk forward 90 degree left turn
+data/069/69_25.bvh	walk	walk forward 90 degree left turn
+data/069/69_26.bvh	walk	walk forward 90 degree left turn
+data/069/69_27.bvh	walk	walk forward 90 degree left turn
+data/069/69_28.bvh	walk	walk forward 90 degree smooth right turn
+data/069/69_29.bvh	walk	walk forward 90 degree smooth right turn
+data/069/69_30.bvh	walk	walk forward 90 degree smooth right turn
+data/069/69_31.bvh	walk	walk forward 90 degree smooth left turn
+data/069/69_32.bvh	walk	walk forward 90 degree smooth left turn
+data/069/69_33.bvh	walk	walk forward 90 degree smooth left turn
+data/069/69_34.bvh	walk	walk backwards and turn
+data/069/69_35.bvh	walk	walk backwards and turn
+data/069/69_36.bvh	walk	walk backwards and turn
+data/069/69_37.bvh	walk	walk backwards and turn
+data/069/69_38.bvh	walk	walk backwards and turn (repeated)
+data/069/69_39.bvh	walk	walk backward, turn in place
+data/069/69_40.bvh	walk	walk backward, turn in place
+data/069/69_41.bvh	walk	walk backward, turn in place
+data/091/91_02.bvh	walk	WalkStraight
+data/091/91_04.bvh	walk	Walking
+data/104/104_02.bvh	walk	neutral Male walk, exact footfalls
+data/104/104_19.bvh	walk	CasualWalk
+data/104/104_22.bvh	walk	RegularWalk8
+data/104/104_27.bvh	walk	RegularWalkRightAngleTurns
+data/104/104_35.bvh	walk	SlowWalk
+data/104/104_36.bvh	walk	SlowWalk8
+data/105/105_02.bvh	walk	WalkStraight
+data/105/105_03.bvh	walk	Walk8
+data/105/105_10.bvh	walk	SlowWalk
+data/037/37_01.bvh	walk	slow walk
+data/026/26_01.bvh	walk	walk
+data/027/27_01.bvh	walk	walk
+data/029/29_01.bvh	walk	walk
+data/032/32_01.bvh	walk	walk
+data/032/32_02.bvh	walk	walk
+data/005/05_01.bvh	walk	walk
+data/006/06_01.bvh	walk	walk
+data/010/10_04.bvh	walk	walk

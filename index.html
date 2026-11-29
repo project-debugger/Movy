@@ -9,18 +9,34 @@
     --ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color-scheme: dark; }
   html, body { height: 100%; margin: 0; overflow: hidden; background: var(--sky); font: 14px/1.45 var(--ui); color: var(--ink); touch-action: none; user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #hud { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #hud { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .chip { background: var(--glass); border-radius: 10px; padding: 6px 10px; font: 600 12px/1.3 var(--mono); }
+  button.chip { border: 0; color: var(--ink); cursor: pointer; }
+  button.chip[aria-pressed="true"] { opacity: 0.6; }
   .chip.title { font: 700 14px/1.2 var(--ui); }
   select { background: var(--glass); color: var(--ink); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 6px 8px; font: 600 13px var(--ui); }
   #keys { position: fixed; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: 12px; right: 12px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
   #keys span { background: var(--glass); border-radius: 8px; padding: 4px 8px; font-size: 12px; }
   #keys b { font-family: var(--mono); margin-right: 4px; color: var(--accent); }
-  #joy { position: fixed; left: 22px; bottom: calc(60px + env(safe-area-inset-bottom, 0px)); width: 130px; height: 130px; border-radius: 50%;
+  #joy { position: fixed; left: calc(22px + env(safe-area-inset-left, 0px)); bottom: calc(44px + env(safe-area-inset-bottom, 0px)); width: 130px; height: 130px; border-radius: 50%;
     background: rgba(16, 22, 30, .35); border: 2px solid rgba(255,255,255,.18); display: none; touch-action: none; }
   #knob { position: absolute; left: 39px; top: 39px; width: 52px; height: 52px; border-radius: 50%; background: var(--glass); pointer-events: none; }
   body.touch #joy { display: block; }
   body.touch #keys { display: none; }
+  body.human #keys .a, body:not(.human) #keys .h { display: none; }
+  /* touch screens: action buttons beside the thumb that is not on the joystick */
+  #tbtns { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+    display: none; flex-direction: column-reverse; align-items: flex-end; gap: 10px; }
+  body.touch #tbtns { display: flex; }
+  #tbtns button { min-width: 64px; height: 48px; padding: 0 14px; border-radius: 24px; border: 1px solid rgba(255,255,255,.18); background: var(--glass);
+    color: var(--ink); font: 600 14px var(--ui); touch-action: none; -webkit-tap-highlight-color: transparent; }
+  #tbtns button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1a0e08; }
+  #tbtns button:active { transform: scale(0.96); }
+  #tbtns button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #credit { position: fixed; left: max(12px, env(safe-area-inset-left, 0px)); bottom: calc(4px + env(safe-area-inset-bottom, 0px)); font: 11px/1.3 var(--ui);
+    color: #3d4650; max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #credit a { color: inherit; }
+  body:not(.touch) #credit { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
   #err { color: #ffb4a1; }
   #err:empty { display: none; }
 </style>
@@ -28,20 +44,28 @@
 <body>
 <div id="hud">
   <span class="chip title">Movy</span>
-  <select id="species" aria-label="Animal"></select>
+  <select id="species" aria-label="Character"></select>
   <span class="chip" id="speed">0.0 m/s</span>
   <span class="chip" id="cost">net+rig - ms</span>
+  <button type="button" class="chip" id="mute" aria-pressed="false" aria-label="Sound on or off">Sound on</button>
   <span class="chip" id="err"></span>
 </div>
 <div id="joy" aria-label="Move"><div id="knob"></div></div>
-<div id="keys"><span><b>WASD</b>move</span><span><b>Shift</b>gallop</span><span><b>Z</b>walk</span><span><b>Space</b>leap</span>
-  <span><b>E</b>lie down</span><span><b>L</b>rear up</span><span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
+<div id="tbtns" aria-label="Actions"></div>
+<div id="credit"></div>
+<div id="keys"><span><b>WASD</b>move</span><span class="a"><b>Shift</b>gallop</span><span class="h"><b>Shift</b>jog</span><span class="h"><b>R</b>sprint</span><span class="a"><b>Z</b>walk</span>
+  <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>Space</b>jump</span><span class="h"><b>X</b>crouch (hold)</span><span class="h"><b>V</b>first person</span><span class="h"><b>C</b>strafe (face the camera)</span>
+  <span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
 <script type="importmap">{ "imports": { "three": "./runtime/web/vendor/three/three.module.min.js", "three/addons/": "./runtime/web/vendor/three/addons/" } }</script>
 <script type="module">
 import * as THREE from 'three';
-import { readAnimalNet } from './runtime/web/gguf.js';
+import { readMovyNet } from './runtime/web/gguf.js';
 import { DogNet, NeuralAnimal } from './runtime/web/animalnet.js';
+import { NeuralHuman } from './runtime/web/humannet.js';
+import { loadHumanModel } from './runtime/web/humanmesh.js';
+import { MotionDB, readMovyMoves } from './runtime/web/motionmatch.js';
 import { ANIMAL_MODELS, loadAnimalModel } from './runtime/web/animalmesh.js';
+import { MovySound } from './runtime/web/sound.js';
 
 const $ = (s) => document.querySelector(s);
 const fetchBuffer = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.arrayBuffer(); };
@@ -54,7 +78,7 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color('#dde4ec'); 
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 200);
 scene.add(new THREE.HemisphereLight('#f4f7fb', '#7c705f', 1.6));
 const sun = new THREE.DirectionalLight('#fff4e5', 2.4); sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 40 });
+sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.02; Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 40 });
 scene.add(sun, sun.target);
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#b9b2a4', roughness: 0.95 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
@@ -62,10 +86,12 @@ const grid = new THREE.GridHelper(400, 400, '#8e877b', '#a39c8f'); grid.position
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
 // ---- input: keyboard, mouse / touch camera, on-screen joystick on touch screens
-const keys = new Set(), cam = { yaw: Math.PI * 0.85, pitch: 0.32, dist: 1 }, joy = [0, 0]; let pending = null;
+const keys = new Set(), cam = { yaw: Math.PI * 0.85, pitch: 0.32, dist: 1, fp: false, fpPitch: 0.15 }, joy = [0, 0]; let pending = null;
 addEventListener('keydown', (e) => {
   if (e.repeat || e.target.tagName === 'SELECT') return; keys.add(e.code);
   pending = { Space: 'jump', KeyE: 'sit', KeyL: 'block' }[e.code] || pending;
+  if (e.code === 'KeyV' && animal?.isHuman) setFP(!cam.fp);
+  if (e.code === 'KeyM') toggleMute();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -73,7 +99,10 @@ let drag = null;
 const cv = renderer.domElement;
 cv.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); });
 cv.addEventListener('pointermove', (e) => {
-  if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * 0.006; cam.pitch = Math.min(1.2, Math.max(0.05, cam.pitch + (e.clientY - drag[1]) * 0.004)); drag = [e.clientX, e.clientY];
+  if (!drag) return; cam.yaw -= (e.clientX - drag[0]) * 0.006;
+  if (cam.fp) cam.fpPitch = Math.min(1.45, Math.max(-1.1, cam.fpPitch + (e.clientY - drag[1]) * 0.004)); // first person: drag down looks down
+  else cam.pitch = Math.min(1.2, Math.max(0.05, cam.pitch + (e.clientY - drag[1]) * 0.004));
+  drag = [e.clientX, e.clientY];
 });
 cv.addEventListener('pointerup', () => { drag = null; });
 cv.addEventListener('wheel', (e) => { cam.dist = Math.min(3, Math.max(0.4, cam.dist * Math.exp(e.deltaY * 0.001))); }, { passive: true });
@@ -87,55 +116,153 @@ const joyMove = (e) => {
 joyEl.addEventListener('pointerdown', (e) => { joyEl.setPointerCapture(e.pointerId); joyMove(e); });
 joyEl.addEventListener('pointermove', (e) => { if (joyEl.hasPointerCapture(e.pointerId)) joyMove(e); });
 joyEl.addEventListener('pointerup', () => { joy[0] = joy[1] = 0; knob.style.transform = ''; });
+joyEl.addEventListener('pointercancel', () => { joy[0] = joy[1] = 0; knob.style.transform = ''; });
+// touch action buttons: toggles (gallop / run, crouch, strafe) and one-shot actions (jump, leap, lie down, rear up)
+const touchState = { fast: false, jog: false, sprint: false, strafe: false, crouch: false, fp: false };
+function setTouchButtons(human) {
+  const box = $('#tbtns'); box.replaceChildren(); touchState.fast = touchState.jog = touchState.sprint = touchState.strafe = touchState.crouch = touchState.fp = false;
+  const defs = human ? [['Jog', 'jog'], ['Sprint', 'sprint'], ['Jump', 'jump'], ['Crouch', 'crouch'], ['Strafe', 'strafe'], ['1st', 'fp']] : [['Gallop', 'fast'], ['Leap', 'jump'], ['Lie down', 'sit'], ['Rear up', 'block']];
+  for (const [label, what] of defs) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.id = `t-${what}`;
+    const toggle = what in touchState; if (toggle) b.setAttribute('aria-pressed', 'false');
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation();
+      if (toggle) {
+        touchState[what] = !touchState[what]; b.setAttribute('aria-pressed', String(touchState[what])); if (what === 'fp') setFP(touchState.fp);
+        // jog and sprint: one or the other
+        const other = { jog: 'sprint', sprint: 'jog' }[what]; if (other && touchState[what]) { touchState[other] = false; $(`#t-${other}`)?.setAttribute('aria-pressed', 'false'); }
+      } else pending = what; });
+    box.append(b);
+  }
+}
 
 // what NeuralAnimal.update() takes: a world-space move direction, a gait and an optional one-shot action
 function command() {
   let ix = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), iy = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-  let gait = keys.has('KeyZ') ? 'walk' : 'run';
+  let gait = keys.has('KeyZ') ? 'walk' : animal?.isHuman ? 'walk' : 'run';
   const jm = Math.hypot(joy[0], joy[1]);
-  if (jm > 0.15) { ix = joy[0]; iy = joy[1]; gait = jm > 0.7 ? 'run' : 'walk'; }
+  if (jm > 0.15) { ix = joy[0]; iy = joy[1]; gait = animal?.isHuman || jm <= 0.7 ? 'walk' : 'run'; }
+  if (touchState.fast) gait = 'sprint'; // (animals: gallop)
+  if (animal?.isHuman && touchState.jog) gait = 'jog';
+  if (animal?.isHuman && touchState.sprint) gait = 'sprint';
   const m = Math.hypot(ix, iy); if (m > 1) { ix /= m; iy /= m; }
-  if (keys.has('ShiftLeft') || keys.has('ShiftRight')) gait = 'sprint';
-  const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw); // camera-relative: forward (fx, fz), right (-fz, fx)
+  if (keys.has('ShiftLeft') || keys.has('ShiftRight')) gait = animal?.isHuman ? 'jog' : 'sprint';
+  if (animal?.isHuman && keys.has('KeyR')) gait = 'sprint';
+  if (animal?.isHuman && (keys.has('KeyX') || touchState.crouch)) gait = 'crouch';
+  const fx = -Math.sin(camS.yaw ?? cam.yaw), fz = -Math.cos(camS.yaw ?? cam.yaw); // camera-relative (as shown): forward (fx, fz), right (-fz, fx)
   const action = pending; pending = null;
-  return { move: [-fz * ix + fx * iy, fx * ix + fz * iy], gait, action };
+  const face = keys.has('KeyC') || (animal?.isHuman && (touchState.strafe || cam.fp)) ? [fx, fz] : null; // strafe (and first person): keep facing where the camera looks
+  return { move: [-fz * ix + fx * iy, fx * ix + fz * iy], gait, action, face };
 }
 
-// ---- network + animals
-const { meta, buffer } = readAnimalNet(await fetchBuffer('models/aianimal.gguf'));
+// ---- networks (one per kind of body, shared by every character of that kind) + characters
+const { meta, buffer } = readMovyNet(await fetchBuffer('models/Movy-Animals.gguf'));
 const net = new DogNet(meta, buffer);
+let humanNet = null, humanMoves = null;
+const loadHumanNet = async () => { if (!humanNet) { const h = readMovyNet(await fetchBuffer('models/Movy-Humans.gguf')); humanNet = new DogNet(h.meta, h.buffer); } return humanNet; };
 const sel = $('#species');
+sel.add(new Option('Human', 'human'));
 for (const [k, c] of Object.entries(ANIMAL_MODELS)) sel.add(new Option(c.name, k));
 const startKey = new URLSearchParams(location.search).get('animal');
-if (startKey in ANIMAL_MODELS) sel.value = startKey;
+sel.value = startKey in ANIMAL_MODELS || startKey === 'human' ? startKey : 'dog';
 let animal = null;
 async function setAnimal(key) {
   $('#err').textContent = '';
-  let model = null;
-  try { model = await loadAnimalModel(THREE, key, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }
   const xz = animal ? animal.worldXZ() : [0, 0], yaw = animal ? animal.yaw : 0;
+  let next;
+  if (key === 'human') {
+    let model = null;
+    try { model = await loadHumanModel(THREE, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }
+    // real recorded motion (motion matching), unless ?human=net asks for the network's own poses
+    let moves = null;
+    if (new URLSearchParams(location.search).get('human') !== 'net') {
+      try { humanMoves ||= new MotionDB(readMovyMoves(await fetchBuffer('models/Movy-Moves.gguf'))); moves = humanMoves; } catch (e) { $('#err').textContent = `moves: ${e.message} (using the network)`; }
+    }
+    next = new NeuralHuman(THREE, scene, await loadHumanNet(), { model, moves }); next.isHuman = true;
+  }
+  else {
+    let model = null;
+    try { model = await loadAnimalModel(THREE, key, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }
+    next = new NeuralAnimal(THREE, scene, key, net, model);
+  }
   animal?.dispose();
-  animal = new NeuralAnimal(THREE, scene, key, net, model);
-  animal.teleport(xz[0], xz[1], yaw);
+  animal = next; animal.teleport(xz[0], xz[1], yaw);
+  document.body.classList.toggle('human', key === 'human');
+  const wasFP = cam.fp; setTouchButtons(key === 'human'); setFP(wasFP && key === 'human');
+  const cr = $('#credit'); cr.replaceChildren();
+  const link = (text, href) => { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text; return a; };
+  if (key === 'human') cr.append('Motion: ', link('100STYLE', 'https://zenodo.org/records/8127870'), ' (Mason, Starke, Komura), CC BY 4.0, and ',
+    link('CMU mocap', 'http://mocap.cs.cmu.edu'), '. Character: ', link('MakeHuman', 'http://www.makehumancommunity.org'), ' assets, CC0');
+  else {
+    const c = ANIMAL_MODELS[key]?.credit;
+    if (c) cr.append('Model: ', link(`"${c.title}"`, c.url), ` by ${c.author}, ${c.license}. `);
+    cr.append('Motion: ', link('MANN dog data', 'https://github.com/sebastianstarke/AI4Animation'), ', CC BY-NC 4.0');
+  }
 }
 sel.addEventListener('change', () => setAnimal(sel.value).then(() => sel.blur()));
 await setAnimal(sel.value);
 
+// ---- first person (human): the camera at the eyes, the body below it walking (look down to see the legs); the body
+// faces where the camera looks, so A/D side-step and S walks backwards while the upper body follows the view up and
+// down. The head is folded away (its bone scaled to nothing) so the camera does not see the inside of it.
+function setFP(on) {
+  cam.fp = !!on && !!animal?.isHuman; touchState.fp = cam.fp;
+  const b = $('#t-fp'); if (b) b.setAttribute('aria-pressed', String(cam.fp));
+  const head = animal?.rig?.b?.head; if (head) head.scale.setScalar(cam.fp ? 1e-3 : 1);
+  if (animal) animal.aim = 0;
+  camera.near = cam.fp ? 0.03 : 0.05; camera.fov = cam.fp ? 70 : 45; camera.updateProjectionMatrix(); // (a first-person game's wider view)
+}
+const eyeF = { y: null };
+// ---- sound: wind and footsteps (runtime/web/sound.js); browsers only allow audio to start from a tap or key press
+const sound = new MovySound(); sound.load(fetchBuffer);
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => sound.start(), { passive: true });
+function toggleMute() { sound.setMuted(!sound.muted); const b = $('#mute'); b.textContent = sound.muted ? 'Sound off' : 'Sound on'; b.setAttribute('aria-pressed', String(sound.muted)); }
+$('#mute').addEventListener('click', (e) => { e.stopPropagation(); sound.start(); toggleMute(); });
+// the camera eases toward where it is dragged (orbit ~0.08 s, first person ~0.03 s: aiming stays quick) and its look
+// height follows the body (lower crouched, a soft lift on a jump), so nothing about it snaps
+const camS = { yaw: null, pitch: null, dist: null, fpPitch: null, h: null };
 // ---- loop
-let last = performance.now(), cost = 0;
+let last = performance.now(), cost = 0; const camF = { who: null };
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (animal) {
     const t0 = performance.now(); animal.update(command(), dt); cost += (performance.now() - t0 - cost) * 0.05;
-    const [x, z] = animal.worldXZ(), size = animal.size || 0.6, d = (1.6 + size * 4.2) * cam.dist, h = size * 0.7;
-    camera.position.set(x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * d, h + Math.sin(cam.pitch) * d, z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * d);
-    camera.lookAt(x, h, z);
+    // the camera follows where the body is drawn (interpolated between network steps) on a critically damped spring
+    // with its velocity fed forward: smooth like a game camera, without trailing behind a runner
+    const [tx, tz] = animal.renderXZ ? animal.renderXZ() : animal.worldXZ();
+    if (camF.who !== animal || Math.hypot(tx - camF.x, tz - camF.z) > 5) Object.assign(camF, { who: animal, x: tx, z: tz, vx: 0, vz: 0, px: tx, pz: tz, gx: tx, gz: tz, tvx: 0, tvz: 0 });
+    { const w = 2 / 0.18, e = Math.exp(-w * dt), tvx = (tx - camF.px) / Math.max(dt, 1e-3), tvz = (tz - camF.pz) / Math.max(dt, 1e-3); camF.px = tx; camF.pz = tz;
+      camF.tvx = (camF.tvx ?? 0) + (tvx - (camF.tvx ?? 0)) * (1 - Math.exp(-dt / 0.25)); camF.tvz = (camF.tvz ?? 0) + (tvz - (camF.tvz ?? 0)) * (1 - Math.exp(-dt / 0.25));
+      // in the target's moving frame the offset decays as an unforced critically damped spring
+      for (const [p, v, g, tp, tv] of [['x', 'vx', 'gx', tx, camF.tvx], ['z', 'vz', 'gz', tz, camF.tvz]]) {
+        const j0 = camF[p] - (camF[g] ?? tp), j1 = camF[v] - tv + j0 * w; camF[p] = tp + (j0 + j1 * dt) * e; camF[v] = tv + (camF[v] - tv - j1 * w * dt) * e; camF[g] = tp;
+      } }
+    { const k = 1 - Math.exp(-dt / (cam.fp ? 0.03 : 0.08)), e = (a, b) => a == null ? b : a + (b - a) * k;
+      camS.yaw = camS.yaw == null ? cam.yaw : camS.yaw + Math.atan2(Math.sin(cam.yaw - camS.yaw), Math.cos(cam.yaw - camS.yaw)) * k;
+      camS.pitch = e(camS.pitch, cam.pitch); camS.dist = e(camS.dist, cam.dist); camS.fpPitch = e(camS.fpPitch, cam.fpPitch);
+      const hips = animal.isHuman && animal.world ? animal.world[animal.ix.Hips * 3 + 1] : null, h0 = cam.look ?? (animal.isHuman ? 1.0 + (hips != null ? (hips - 0.99) * 0.6 : 0) : (animal.size || 0.6) * 0.7);
+      camS.h = camS.h == null ? h0 : camS.h + (h0 - camS.h) * (1 - Math.exp(-dt / 0.25)); }
+    const x = camF.x, z = camF.z, size = animal.size || 0.6, d = (1.6 + size * 4.2) * camS.dist, h = camS.h;
+    if (cam.fp && animal.rig) {
+      // eyes: above and in front of the head bone (its base), the bob of each step mostly smoothed out (a real head
+      // stays steadier than the body; most first-person games keep only a trace of it)
+      animal.aim = camS.fpPitch;
+      const hp = animal.rig.b.head.getWorldPosition(new THREE.Vector3()), fx = -Math.sin(camS.yaw), fz = -Math.cos(camS.yaw);
+      const ey = hp.y + 0.09; eyeF.y = eyeF.y == null ? ey : eyeF.y + (ey - eyeF.y) * (1 - Math.exp(-dt / 0.12));
+      camera.position.set(hp.x + fx * 0.07, eyeF.y, hp.z + fz * 0.07);
+      camera.lookAt(camera.position.x + fx * Math.cos(camS.fpPitch), eyeF.y - Math.sin(camS.fpPitch), camera.position.z + fz * Math.cos(camS.fpPitch));
+    } else {
+      camera.position.set(x + Math.sin(camS.yaw) * Math.cos(camS.pitch) * d, h + Math.sin(camS.pitch) * d, z + Math.cos(camS.yaw) * Math.cos(camS.pitch) * d);
+      camera.lookAt(x, h, z);
+    }
     sun.position.set(x + 6, 10, z + 4); sun.target.position.set(x, 0, z);
+    { const c = animal.isHuman ? [Math.max(animal.contacts[0], animal.contacts[1]), Math.max(animal.contacts[2], animal.contacts[3])] : (animal.pawS || []);
+      const g = animal.gait, sp = animal.speed;
+      sound.update(dt, { contacts: c, speed: sp, run: Math.min(1, Math.max(0, (sp - 2) / 2)), crouch: g === 'crouch' ? 1 : 0, soft: !animal.isHuman }); }
     $('#speed').textContent = `${animal.speed.toFixed(1)} m/s`; $('#cost').textContent = `net+rig ${cost.toFixed(2)} ms`;
   }
   renderer.render(scene, camera);
 });
-window.MOVY = { get animal() { return animal; }, net, keys, setAnimal };
+window.MOVY = { sound, get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, cam, camera };
 </script>
 </body>
 </html>
