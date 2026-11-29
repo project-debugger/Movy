@@ -55,6 +55,13 @@ public final class Movy {
     /** index of a joint by name ("Hips", "LeftKnee", ...), or -1 */
     public int joint(String name) { return jointFind(handle, name); }
     public float[] standPose(int axes) { float[] out = new float[jointCount() * 3]; Movy.standPose(handle, axes, out); return out; }
+    /** adds a movement style (models/styles/&lt;Style&gt;.gguf, one of 100STYLE's 100); returns its index */
+    public int addStyle(String path) { int i = dbAddStyle(handle, path); if (i < 0) throw new IllegalStateException("movy: " + lastError()); return i; }
+    public int addStyle(byte[] data) { int i = dbAddStyleBytes(handle, data); if (i < 0) throw new IllegalStateException("movy: " + lastError()); return i; }
+    /** 1 + the styles added (style 0 is the base motion) */
+    public int styleCount() { return Movy.styleCount(handle); }
+    public String styleName(int i) { return Movy.styleName(handle, i); }
+    public String styleDescription(int i) { return Movy.styleDescription(handle, i); }
     @Override public void close() { if (handle != 0) { dbFree(handle); handle = 0; } }
   }
 
@@ -83,6 +90,9 @@ public final class Movy {
     public float[] contacts() { charContacts(handle, tmp4); return tmp4.clone(); }
     public float speed() { return charSpeed(handle); }
     public int state() { return charState(handle); }
+    /** moves in a style from Database.addStyle (0: the base motion) */
+    public int setStyle(int style) { return charSetStyle(handle, style); }
+    public int style() { return charGetStyle(handle); }
     @Override public void close() { if (handle != 0) { charFree(handle); handle = 0; } }
   }
 
@@ -108,4 +118,11 @@ public final class Movy {
   static native void charContacts(long c, float[] out);
   static native float charSpeed(long c);
   static native int charState(long c);
+  static native int dbAddStyle(long db, String path);
+  static native int dbAddStyleBytes(long db, byte[] data);
+  static native int styleCount(long db);
+  static native String styleName(long db, int i);
+  static native String styleDescription(long db, int i);
+  static native int charSetStyle(long c, int i);
+  static native int charGetStyle(long c);
 }

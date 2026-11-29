@@ -14,12 +14,13 @@
  *   movy_char_update(c, &in, dt);                                 // every frame
  *   float pos[MOVY_MAX_JOINTS * 3], rot[MOVY_MAX_JOINTS * 4];
  *   movy_char_positions(c, pos); movy_char_rotations(c, rot);     // drive your skeleton
+ *   movy_char_set_style(c, movy_db_add_style(db, "models/styles/Zombie.gguf"));   // optional: one of 100 styles
  *
  * Units: metres and radians (Unreal axes: centimetres). Axes: glTF / three.js / Godot by default (Y up, right
  * handed, a character facing +Z); MOVY_AXES_UNITY and MOVY_AXES_UNREAL convert everything in and out.
  *
- * Thread safety: a movy_db is read-only once loaded and may be shared by any number of characters on any
- * threads; each movy_char must be used by one thread at a time. movy_last_error() is per process.
+ * Thread safety: a movy_db is read-only once loaded (and its styles added) and may be shared by any number of
+ * characters on any threads; each movy_char must be used by one thread at a time. movy_last_error() is per process.
  *
  * Licence: code Apache-2.0 (LICENSE); the motion data in Movy-Moves.gguf has its own terms (MODEL_LICENSE, NOTICE).
  */
@@ -107,6 +108,17 @@ MOVY_API int movy_frame_count(const movy_db *db);
    origin (in the given axes; scale 1). Pose your own skeleton like this once to bind it (see movy_char_rotations) */
 MOVY_API void movy_stand_pose(const movy_db *db, int axes, float *out_xyz);
 
+/* ---- movement styles: models/styles/<Style>.gguf, 100STYLE's 100 manners of moving (Aeroplane ... Zombie) ----
+   A style is added to the database (its frames appended, ~0.1 s); a character set to it stands, walks and runs in it at
+   the style's own recorded paces (jumps and crouching stay the base's). Add styles before characters update on other
+   threads: adding changes the database. Style 0 is the base motion. */
+MOVY_API int movy_db_add_style(movy_db *db, const char *path);                        /* -> style index (>= 1), -1 on failure */
+MOVY_API int movy_db_add_style_memory(movy_db *db, const void *data, size_t size);
+MOVY_API int movy_style_count(const movy_db *db);                                     /* 1 + styles added */
+MOVY_API const char *movy_style_name(const movy_db *db, int style);                   /* "Neutral" (the base), "Zombie", ... */
+MOVY_API const char *movy_style_description(const movy_db *db, int style);
+MOVY_API int movy_style_find(const movy_db *db, const char *name);                    /* -1 if not added */
+
 /* ---- characters ---- */
 MOVY_API movy_char *movy_char_new(const movy_db *db, float x, float z, float yaw); /* ground position, facing */
 MOVY_API void movy_char_free(movy_char *c);
@@ -128,6 +140,8 @@ MOVY_API void movy_char_root(const movy_char *c, float out[3]);
 MOVY_API void movy_char_contacts(const movy_char *c, float out[4]);
 MOVY_API float movy_char_speed(const movy_char *c);                     /* ground speed, m/s (smoothed) */
 MOVY_API int movy_char_state(const movy_char *c);                       /* enum movy_state */
+MOVY_API int movy_char_set_style(movy_char *c, int style);              /* -> the style now set (0 if out of range) */
+MOVY_API int movy_char_get_style(const movy_char *c);
 
 #ifdef __cplusplus
 }

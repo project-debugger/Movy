@@ -27,5 +27,11 @@ pub fn main() !void {
     }
     if (movy.Database.load("/no/such.gguf")) |_| return error.NoError else |_| std.debug.print("error ok: movy: {s}\n", .{movy.lastError()});
     if (hero.root()[0] < 3) return error.DidNotMove;
+    const old = try db.addStyle("../../../models/styles/Old.gguf");
+    hero.setStyle(old);
+    var i: usize = 0;
+    while (i < 300) : (i += 1) hero.update(.{ .move = .{ 0, 1 } }, 1.0 / 60.0);
+    if (hero.speed() > 0.5 or !std.mem.eql(u8, db.styleName(old), "Old")) return error.Style;
+    std.debug.print("style ok: Old walks at {d:.2} m/s\n", .{hero.speed()});
     std.debug.print("zig: all checks passed\n", .{});
 }

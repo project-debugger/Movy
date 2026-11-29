@@ -35,6 +35,9 @@ class UMovyComponent : public UActorComponent {
   /** Movy joint -> your skeleton's bone (defaults: UE5 Mannequin) */
   UPROPERTY(EditAnywhere, Category = "Movy") TMap<FString, FName> BoneMap;
   UPROPERTY(EditAnywhere, Category = "Movy") FString DatabasePath = TEXT("Movy/Movy-Moves.gguf"); // under Content/
+  /** movement style: one of 100STYLE's 100 (Zombie, Old, Proud, ...) from Content/Movy/styles/; empty: the base motion */
+  UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movy") FString Style;
+  UFUNCTION(BlueprintCallable, Category = "Movy") void SetStyle(const FString &Name);
 
  protected:
   virtual void BeginPlay() override;

@@ -21,6 +21,11 @@ public class Example {
       // the same in a test: errors are exceptions
       try { new Movy.Database("/no/such.gguf"); throw new AssertionError("no error"); } catch (IllegalStateException e) { System.out.println("error ok: " + e.getMessage()); }
       float[] r = hero.root(); if (r[0] < 3) throw new AssertionError("did not move");
+      int old = db.addStyle(new java.io.File(args.length > 0 ? args[0] : "models/x").getParent() + "/styles/Old.gguf");
+      hero.setStyle(old); in.jump = false; in.gait = Movy.WALK; in.moveX = 0; in.moveZ = 1;
+      for (int i = 0; i < 300; i++) hero.update(in, 1f / 60);
+      if (hero.style() != old || !"Old".equals(db.styleName(old)) || hero.speed() > 0.5f) throw new AssertionError("style");
+      System.out.printf("style ok: %s walks at %.2f m/s%n", db.styleName(old), hero.speed());
       System.out.println("java: all checks passed");
     }
   }

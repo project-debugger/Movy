@@ -31,5 +31,15 @@ def test_errors_and_memory():
     assert len(c.positions()) == 28
 
 
+def test_styles():
+    db = movy.Database(DB)
+    zombie = db.add_style(os.path.join(os.path.dirname(DB), "styles", "Zombie.gguf"))
+    assert db.styles == ["Neutral", "Zombie"] and db.style("Zombie") == zombie and "zombie" in db.style_description(zombie)
+    c = movy.Character(db); c.style = zombie; assert c.style == zombie
+    for _ in range(300):
+        c.update(move=(0, 1))
+    assert c.speed < 0.7
+
+
 if __name__ == "__main__":
-    test_walk(); test_errors_and_memory(); print("python: all tests passed")
+    test_walk(); test_errors_and_memory(); test_styles(); print("python: all tests passed")

@@ -14,6 +14,8 @@ public partial class MovyCharacter3D : Node3D
     [Export] public string DatabasePath = "res://movy/Movy-Moves.gguf";
     [Export] public NodePath SkeletonPath = "Armature/Skeleton3D";
     [Export] public bool ReadInput = true;
+    /// <summary>movement style: one of 100STYLE's 100 (Zombie, Old, Proud, ...) from res://movy/styles/; empty: the base motion</summary>
+    [Export] public string Style = "";
     public Movy.Input Input; // set from code (AI, network) with ReadInput off
 
     static Movy.Database db;
@@ -38,6 +40,7 @@ public partial class MovyCharacter3D : Node3D
         skel = GetNode<Skeleton3D>(SkeletonPath);
         var start = GlobalPosition;
         hero = new Movy.Character(db, Movy.Axes.GLTF, start.X, start.Z, GlobalRotation.Y);
+        SetStyle(Style);
 
         int n = db.JointCount; bone = new int[n]; bindRot = new Quaternion[n]; standOffset = new Quaternion[n];
         var stand = db.StandPose(Movy.Axes.GLTF);
@@ -102,6 +105,15 @@ public partial class MovyCharacter3D : Node3D
             if (j == hips) // the hips go where Movy's are (in the skeleton's space)
                 skel.SetBonePosePosition(bone[j], parent.AffineInverse() * (skel.GlobalTransform.AffineInverse() * new Vector3(p[j * 3], p[j * 3 + 1] + GlobalPosition.Y, p[j * 3 + 2])));
         }
+    }
+
+    public void SetStyle(string name)
+    {
+        Style = name ?? "";
+        if (Style.Length == 0) { hero.Style = 0; return; }
+        int i = db.FindStyle(Style);
+        if (i < 0) i = db.AddStyle(ProjectSettings.GlobalizePath(DatabasePath.GetBaseDir() + "/styles/" + Style + ".gguf"));
+        hero.Style = i;
     }
 
     public override void _ExitTree() => hero?.Dispose();

@@ -33,6 +33,13 @@ module Movy
     extern "const char* movy_joint_name(void*, int)"
     extern "int movy_joint_parent(void*, int)"
     extern "int movy_joint_find(void*, const char*)"
+    extern "int movy_db_add_style(void*, const char*)"
+    extern "int movy_style_count(void*)"
+    extern "const char* movy_style_name(void*, int)"
+    extern "const char* movy_style_description(void*, int)"
+    extern "int movy_style_find(void*, const char*)"
+    extern "int movy_char_set_style(void*, int)"
+    extern "int movy_char_get_style(void*)"
     extern "void* movy_char_new(void*, float, float, float)"
     extern "void movy_char_free(void*)"
     extern "void movy_char_teleport(void*, float, float, float)"
@@ -58,6 +65,14 @@ module Movy
     end
     def self.release(ptr) = proc { C.movy_db_free(ptr) }
     def joint(name) = C.movy_joint_find(@ptr, name)
+    # adds a movement style (models/styles/<Style>.gguf); returns its index
+    def add_style(path)
+      i = C.movy_db_add_style(@ptr, path)
+      raise Error, "movy: #{C.movy_last_error}" if i < 0
+      i
+    end
+    def styles = (0...C.movy_style_count(@ptr)).map { |i| C.movy_style_name(@ptr, i).to_s }
+    def style(name) = C.movy_style_find(@ptr, name)
     def joint_name(j) = C.movy_joint_name(@ptr, j).to_s
     def joint_parent(j) = C.movy_joint_parent(@ptr, j)
   end
@@ -96,6 +111,10 @@ module Movy
       C.movy_char_contacts(@ptr, @out); @out[0, 16].unpack("e*")
     end
     def speed = C.movy_char_speed(@ptr)
+    def style = C.movy_char_get_style(@ptr)
+    def style=(i)
+      C.movy_char_set_style(@ptr, i)
+    end
     def state = C.movy_char_state(@ptr)
   end
 end
@@ -117,5 +136,10 @@ if __FILE__ == $0 # ruby movy.rb ../../../models/Movy-Moves.gguf
     puts "error ok: #{e.message}"
   end
   raise "did not move" unless hero.root[0] > 3
+  old = db.add_style(File.join(File.dirname(ARGV[0] || "models/x"), "styles", "Old.gguf"))
+  hero.style = old
+  300.times { hero.update(move: [0, 1]) }
+  raise "style" unless db.styles == %w[Neutral Old] && hero.style == old && hero.speed < 0.5
+  puts "style ok: #{db.styles[old]} walks at #{hero.speed.round(2)} m/s"
   puts "ruby: all checks passed"
 end

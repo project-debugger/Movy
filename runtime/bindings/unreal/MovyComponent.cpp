@@ -48,6 +48,7 @@ void UMovyComponent::BeginPlay() {
   Char = movy_char_new(Db, 0, 0, 0);
   movy_char_set_option(Char, MOVY_OPT_AXES, MOVY_AXES_UNREAL);
   movy_char_teleport(Char, Loc.X, Loc.Y, FMath::DegreesToRadians(GetOwner()->GetActorRotation().Yaw));
+  SetStyle(Style);
 
   const int N = movy_joint_count(Db);
   const FQuat ActorInv = GetOwner()->GetActorQuat().Inverse();
@@ -101,6 +102,22 @@ void UMovyComponent::TickComponent(float Dt, ELevelTick TickType, FActorComponen
 }
 
 float UMovyComponent::GetSpeed() const { return Char ? movy_char_speed(Char) : 0.f; }
+
+void UMovyComponent::SetStyle(const FString &Name) {
+  Style = Name;
+  if (!Char || !Db) return;
+  if (Name.IsEmpty()) { movy_char_set_style(Char, 0); return; }
+  int I = movy_style_find(Db, TCHAR_TO_UTF8(*Name));
+  if (I < 0) {
+    TArray<uint8> Bytes;
+    const FString Path = FPaths::ProjectContentDir() / FPaths::GetPath(DatabasePath) / TEXT("styles") / (Name + TEXT(".gguf"));
+    if (!FFileHelper::LoadFileToArray(Bytes, *Path) || (I = movy_db_add_style_memory(Db, Bytes.GetData(), Bytes.Num())) < 0) {
+      UE_LOG(LogTemp, Error, TEXT("Movy: cannot load style %s: %s"), *Path, UTF8_TO_TCHAR(movy_last_error()));
+      return;
+    }
+  }
+  movy_char_set_style(Char, I);
+}
 
 void UMovyComponent::EndPlay(const EEndPlayReason::Type Reason) {
   if (Char) { movy_char_free(Char); Char = nullptr; }

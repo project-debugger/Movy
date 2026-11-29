@@ -22,6 +22,11 @@ class Example
         try { new Movy.Database("/no/such.gguf"); Console.WriteLine("no error!"); return 1; }
         catch (InvalidOperationException e) { Console.WriteLine("error ok: " + e.Message); }
         if (hero.Root.x < 3) { Console.WriteLine("did not move"); return 1; }
+        int old = db.AddStyle(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(args.Length > 0 ? args[0] : "models/x") ?? ".", "styles", "Old.gguf"));
+        hero.Style = old;
+        for (int i = 0; i < 300; i++) hero.Update(new Movy.Input { MoveZ = 1 }, 1f / 60);
+        if (hero.Style != old || db.StyleName(old) != "Old" || hero.Speed > 0.5f) { Console.WriteLine("style failed"); return 1; }
+        Console.WriteLine($"style ok: {db.StyleName(old)} walks at {hero.Speed:0.00} m/s");
         Console.WriteLine("c#: all checks passed");
         return 0;
     }

@@ -46,3 +46,16 @@ JNIEXPORT void FN(charRoot)(JNIEnv *e, jclass k, jlong h, jfloatArray out) { (vo
 JNIEXPORT void FN(charContacts)(JNIEnv *e, jclass k, jlong h, jfloatArray out) { (void)k; float b[4]; movy_char_contacts(CH(h), b); (*e)->SetFloatArrayRegion(e, out, 0, 4, b); }
 JNIEXPORT jfloat FN(charSpeed)(JNIEnv *e, jclass k, jlong h) { (void)e; (void)k; return movy_char_speed(CH(h)); }
 JNIEXPORT jint FN(charState)(JNIEnv *e, jclass k, jlong h) { (void)e; (void)k; return movy_char_state(CH(h)); }
+JNIEXPORT jint FN(dbAddStyle)(JNIEnv *e, jclass k, jlong h, jstring path) {
+  (void)k; const char *p = (*e)->GetStringUTFChars(e, path, NULL); if (!p) return -1;
+  const int i = movy_db_add_style(DB(h), p); (*e)->ReleaseStringUTFChars(e, path, p); return i;
+}
+JNIEXPORT jint FN(dbAddStyleBytes)(JNIEnv *e, jclass k, jlong h, jbyteArray data) {
+  (void)k; const jsize n = (*e)->GetArrayLength(e, data); jbyte *b = (*e)->GetByteArrayElements(e, data, NULL); if (!b) return -1;
+  const int i = movy_db_add_style_memory(DB(h), b, (size_t)n); (*e)->ReleaseByteArrayElements(e, data, b, JNI_ABORT); return i;
+}
+JNIEXPORT jint FN(styleCount)(JNIEnv *e, jclass k, jlong h) { (void)e; (void)k; return movy_style_count(DB(h)); }
+JNIEXPORT jstring FN(styleName)(JNIEnv *e, jclass k, jlong h, jint i) { (void)k; const char *n = movy_style_name(DB(h), i); return n ? (*e)->NewStringUTF(e, n) : NULL; }
+JNIEXPORT jstring FN(styleDescription)(JNIEnv *e, jclass k, jlong h, jint i) { (void)k; const char *n = movy_style_description(DB(h), i); return n ? (*e)->NewStringUTF(e, n) : NULL; }
+JNIEXPORT jint FN(charSetStyle)(JNIEnv *e, jclass k, jlong h, jint i) { (void)e; (void)k; return movy_char_set_style(CH(h), i); }
+JNIEXPORT jint FN(charGetStyle)(JNIEnv *e, jclass k, jlong h) { (void)e; (void)k; return movy_char_get_style(CH(h)); }

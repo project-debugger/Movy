@@ -67,6 +67,14 @@ namespace Movy
         [DllImport(Lib)] public static extern void movy_char_contacts(IntPtr c, [Out] float[] out4);
         [DllImport(Lib)] public static extern float movy_char_speed(IntPtr c);
         [DllImport(Lib)] public static extern int movy_char_state(IntPtr c);
+        [DllImport(Lib)] public static extern int movy_db_add_style(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+        [DllImport(Lib)] public static extern int movy_db_add_style_memory(IntPtr db, byte[] data, UIntPtr size);
+        [DllImport(Lib)] public static extern int movy_style_count(IntPtr db);
+        [DllImport(Lib)] public static extern IntPtr movy_style_name(IntPtr db, int style);
+        [DllImport(Lib)] public static extern IntPtr movy_style_description(IntPtr db, int style);
+        [DllImport(Lib)] public static extern int movy_style_find(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+        [DllImport(Lib)] public static extern int movy_char_set_style(IntPtr c, int style);
+        [DllImport(Lib)] public static extern int movy_char_get_style(IntPtr c);
 
         internal static string Error() => "movy: " + (Marshal.PtrToStringAnsi(movy_last_error()) ?? "?");
     }
@@ -92,6 +100,15 @@ namespace Movy
         public int Joint(string name) => Array.IndexOf(JointNames, name);
         /// <summary>the pose rotations are measured from: standing relaxed, arms hanging, facing forward</summary>
         public float[] StandPose(Axes axes) { var o = new float[JointCount * 3]; Native.movy_stand_pose(Handle, (int)axes, o); return o; }
+        /// <summary>adds a movement style (models/styles/&lt;Style&gt;.gguf, one of 100STYLE's 100); returns its index for Character.Style</summary>
+        public int AddStyle(string path) { int i = Native.movy_db_add_style(Handle, path); if (i < 0) throw new InvalidOperationException(Native.Error()); return i; }
+        public int AddStyle(byte[] data) { int i = Native.movy_db_add_style_memory(Handle, data, (UIntPtr)data.Length); if (i < 0) throw new InvalidOperationException(Native.Error()); return i; }
+        /// <summary>1 + the styles added (style 0 is the base motion)</summary>
+        public int StyleCount => Native.movy_style_count(Handle);
+        /// <summary>index of an added style by name, or -1</summary>
+        public int FindStyle(string name) => Native.movy_style_find(Handle, name);
+        public string StyleName(int i) => Marshal.PtrToStringAnsi(Native.movy_style_name(Handle, i));
+        public string StyleDescription(int i) => Marshal.PtrToStringAnsi(Native.movy_style_description(Handle, i));
         public void Dispose() { if (Handle != IntPtr.Zero) { Native.movy_db_free(Handle); Handle = IntPtr.Zero; } GC.SuppressFinalize(this); }
         ~Database() { if (Handle != IntPtr.Zero) Native.movy_db_free(Handle); }
     }
@@ -123,6 +140,8 @@ namespace Movy
         public float[] Contacts { get { Native.movy_char_contacts(handle, contacts); return contacts; } }
         public float Speed => Native.movy_char_speed(handle);
         public State State => (State)Native.movy_char_state(handle);
+        /// <summary>the movement style (0: the base motion; else an index from Database.AddStyle)</summary>
+        public int Style { get => Native.movy_char_get_style(handle); set => Native.movy_char_set_style(handle, value); }
         void Refresh() { Native.movy_char_positions(handle, Positions); Native.movy_char_rotations(handle, Rotations); }
         public void Dispose() { if (handle != IntPtr.Zero) { Native.movy_char_free(handle); handle = IntPtr.Zero; } GC.SuppressFinalize(this); }
         ~Character() { if (handle != IntPtr.Zero) Native.movy_char_free(handle); }

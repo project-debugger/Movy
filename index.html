@@ -23,7 +23,8 @@
   #knob { position: absolute; left: 39px; top: 39px; width: 52px; height: 52px; border-radius: 50%; background: var(--glass); pointer-events: none; }
   body.touch #joy { display: block; }
   body.touch #keys { display: none; }
-  body.human #keys .a, body:not(.human) #keys .h { display: none; }
+  body.human #keys .a, body:not(.human) #keys .h, body:not(.human) #style { display: none; }
+  #style { max-width: 9.5em; }
   /* touch screens: action buttons beside the thumb that is not on the joystick */
   #tbtns { position: fixed; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(44px + env(safe-area-inset-bottom, 0px));
     display: none; flex-direction: column-reverse; align-items: flex-end; gap: 10px; }
@@ -45,6 +46,7 @@
 <div id="hud">
   <span class="chip title">Movy</span>
   <select id="species" aria-label="Character"></select>
+  <select id="style" aria-label="Movement style" title="How the human moves: 100 styles of real motion capture"></select>
   <span class="chip" id="speed">0.0 m/s</span>
   <span class="chip" id="cost">net+rig - ms</span>
   <button type="button" class="chip" id="mute" aria-pressed="false" aria-label="Sound on or off">Sound on</button>
@@ -63,7 +65,7 @@ import { readMovyNet } from './runtime/web/gguf.js';
 import { DogNet, NeuralAnimal } from './runtime/web/animalnet.js';
 import { NeuralHuman } from './runtime/web/humannet.js';
 import { loadHumanModel } from './runtime/web/humanmesh.js';
-import { MotionDB, readMovyMoves } from './runtime/web/motionmatch.js';
+import { MotionDB, readMovyMoves, readMovyStyle } from './runtime/web/motionmatch.js';
 import { ANIMAL_MODELS, loadAnimalModel } from './runtime/web/animalmesh.js';
 import { MovySound } from './runtime/web/sound.js';
 
@@ -159,7 +161,7 @@ const { meta, buffer } = readMovyNet(await fetchBuffer('models/Movy-Animals.gguf
 const net = new DogNet(meta, buffer);
 let humanNet = null, humanMoves = null;
 const loadHumanNet = async () => { if (!humanNet) { const h = readMovyNet(await fetchBuffer('models/Movy-Humans.gguf')); humanNet = new DogNet(h.meta, h.buffer); } return humanNet; };
-const sel = $('#species');
+const sel = $('#species'), styleSel = $('#style'), styleIdx = new Map([['', 0]]); // (styles: see below)
 sel.add(new Option('Human', 'human'));
 for (const [k, c] of Object.entries(ANIMAL_MODELS)) sel.add(new Option(c.name, k));
 const startKey = new URLSearchParams(location.search).get('animal');
@@ -178,6 +180,7 @@ async function setAnimal(key) {
       try { humanMoves ||= new MotionDB(readMovyMoves(await fetchBuffer('models/Movy-Moves.gguf'))); moves = humanMoves; } catch (e) { $('#err').textContent = `moves: ${e.message} (using the network)`; }
     }
     next = new NeuralHuman(THREE, scene, await loadHumanNet(), { model, moves }); next.isHuman = true;
+    if (moves) next.setStyle(styleIdx.get(styleSel.value) ?? 0);
   }
   else {
     let model = null;
@@ -200,6 +203,26 @@ async function setAnimal(key) {
 }
 sel.addEventListener('change', () => setAnimal(sel.value).then(() => sel.blur()));
 await setAnimal(sel.value);
+
+// ---- movement styles (human): 100STYLE's 100 manners of moving, one small file each (models/styles/), loaded the
+// first time one is picked and added to the motion database; ?style=Zombie starts with one
+styleSel.add(new Option('Normal', ''));
+try {
+  const list = JSON.parse(new TextDecoder().decode(await fetchBuffer('models/styles/index.json'))).styles;
+  for (const s of list) { const o = new Option(s.style.replace(/([a-z])([A-Z])/g, '$1 $2'), s.style); o.title = s.description; styleSel.add(o); }
+} catch { styleSel.disabled = true; styleSel.title = 'no styles found (models/styles/)'; }
+async function setStyle(name) {
+  if (!humanMoves) return;
+  if (!styleIdx.has(name)) {
+    $('#err').textContent = `loading ${name}...`;
+    try { styleIdx.set(name, humanMoves.addStyle(await readMovyStyle(await fetchBuffer(`models/styles/${name}.gguf`)))); $('#err').textContent = ''; }
+    catch (e) { $('#err').textContent = `style: ${e.message}`; return; }
+  }
+  styleSel.value = name; if (animal?.isHuman) animal.setStyle(styleIdx.get(name));
+}
+styleSel.addEventListener('change', () => setStyle(styleSel.value).then(() => styleSel.blur()));
+const startStyle = new URLSearchParams(location.search).get('style');
+if (startStyle && [...styleSel.options].some((o) => o.value === startStyle)) await setStyle(startStyle);
 
 // ---- first person (human): the camera at the eyes, the body below it walking (look down to see the legs); the body
 // faces where the camera looks, so A/D side-step and S walks backwards while the upper body follows the view up and
@@ -262,7 +285,7 @@ renderer.setAnimationLoop((now) => {
   }
   renderer.render(scene, camera);
 });
-window.MOVY = { sound, get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, cam, camera };
+window.MOVY = { sound, get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, setStyle, cam, camera };
 </script>
 </body>
 </html>

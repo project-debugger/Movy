@@ -4,6 +4,7 @@
 //   movy::Database db("models/Movy-Moves.gguf");
 //   movy::Character hero(db);
 //   hero.update({ .move = {0, 1}, .gait = MOVY_JOG }, dt);
+//   hero.setStyle(db.addStyle("models/styles/Zombie.gguf"));   // optional: one of 100 movement styles
 //   for (int j = 0; j < db.jointCount(); j++) { auto p = hero.position(j); auto q = hero.rotation(j); ... }
 #pragma once
 #include <array>
@@ -48,6 +49,13 @@ class Database {
   std::vector<Vec3> standPose(Axes axes = Axes::GLTF) const {
     std::vector<Vec3> out(jointCount()); movy_stand_pose(db_, static_cast<int>(axes), out[0].data()); return out;
   }
+  /** Adds a movement style (models/styles/<Style>.gguf); returns its index for Character::setStyle */
+  int addStyle(const std::string &path) { int i = movy_db_add_style(db_, path.c_str()); if (i < 0) throw std::runtime_error(std::string("movy: ") + movy_last_error()); return i; }
+  int addStyle(const void *data, size_t size) { int i = movy_db_add_style_memory(db_, data, size); if (i < 0) throw std::runtime_error(std::string("movy: ") + movy_last_error()); return i; }
+  int styleCount() const { return movy_style_count(db_); }
+  std::string styleName(int i) const { const char *n = movy_style_name(db_, i); return n ? n : ""; }
+  std::string styleDescription(int i) const { const char *n = movy_style_description(db_, i); return n ? n : ""; }
+  int style(const std::string &name) const { return movy_style_find(db_, name.c_str()); }
   const movy_db *get() const { return db_; }
 
  private:
@@ -89,6 +97,9 @@ class Character {
   std::array<float, 4> contacts() const { std::array<float, 4> c; movy_char_contacts(c_, c.data()); return c; }
   float speed() const { return movy_char_speed(c_); }
   State state() const { return static_cast<State>(movy_char_state(c_)); }
+  /** 0: the base motion; else a style index from Database::addStyle */
+  int setStyle(int style) { return movy_char_set_style(c_, style); }
+  int style() const { return movy_char_get_style(c_); }
   movy_char *get() { return c_; }
 
  private:

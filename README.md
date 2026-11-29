@@ -7,6 +7,9 @@ character, with no animation clips to author and no engine plug-in required.
 - **Humans, by motion matching** on real motion capture. This is the technique current AAA games use. Every frame the
   character continues the recorded movement that best fits where the player is heading. Blends are inertialized and
   the feet stay planted through two-bone leg IK.
+- **100 movement styles** from 100STYLE, from Zombie, Old and Proud to Robot, Drunk and Aeroplane. Each style is a
+  small file of 140–260 kB (19 MB for all 100), loaded only when picked. A styled character stands, walks, runs,
+  side-steps and turns in that style, at its own recorded pace.
 - **Animals, by a compact neural network** (0.34 MB, 8-bit weights). One model drives a dog, wolf, fox, cat, bear and
   rabbit through walk, trot, gallop, leap, lie down and rear up.
 - **Any engine, any language.** It ships as a browser runtime (three.js) and as a single-file portable C library. The
@@ -32,7 +35,8 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-Pick a character in the menu: **Human**, or one of the animals (dog, wolf, fox, cat, bear, rabbit). Add `?animal=wolf` or `?animal=human` to the address to start with one. On a phone, a joystick
+Pick a character in the menu: **Human**, or one of the animals (dog, wolf, fox, cat, bear, rabbit). With the human, the
+second menu picks one of 100 movement styles (`?style=Zombie` in the address starts with one). Add `?animal=wolf` or `?animal=human` to the address to start with one. On a phone, a joystick
 and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Jog, Sprint, Jump, Crouch, Strafe, 1st for first person).
 
 - **Animals**: `WASD` move, `Shift` gallop, `Z` walk, `Space` leap, `E` lie down, `L` rear up.
@@ -53,6 +57,7 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 | `models/Movy-Animals.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
 | `models/Movy-Humans.gguf` | The human model: 0.52 M weights, same format, 0.55 MB |
 | `models/Movy-Moves.gguf` | The human's motion database for motion matching: 8.6 minutes of real recorded walking, turning, running, stopping, side and back steps, standing, jumping and crouching (CMU and 100STYLE motion capture, retargeted), 16-bit, 5.5 MB |
+| `models/styles/` | 100 movement styles (100STYLE, CC BY 4.0): one file each, 140–260 kB (19 MB in all), with `index.json` listing them with descriptions. Each holds the style's idle, walks and runs in every direction, and transitions, about two minutes stored at 30 fps and rebuilt to 60 on load (0.1 mm mean error), delta-coded and zlib-compressed |
 | `runtime/web/motionmatch.js` | `MotionDB`: motion matching over that database (search features, mirrored copies, a 0.5 ms brute-force search, inertialized blends) |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run / sprint, runs that start off a planted foot, facing separate from travel for strafing, smooth stops, root motion kept honest by the planted feet, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and, without a character file, a clothed body built from shapes |
@@ -185,6 +190,13 @@ current pose + joint velocities ──────────────┘   
 
   ![The rabbit before (dog legs) and now (hop-walk and half-bound)](docs/images/rabbit_before_after.jpg)
 
+- **Planted paws** (all animals; found on the fox): each paw's toe bone starts every frame at its rest angle on the paw,
+  as the paw's aim assumes. Left at the angle the last frame gave it, the fox's long hind toes held the planted toe tip
+  6-8 cm off its spot, and its paws slid 0.75 body lengths a second against its network's 0.55. After the toe is
+  levelled on the ground the leg is aimed once more, so the tip stays where it was planted. Paw slide: fox 0.59, dog
+  0.52, wolf 0.41, bear 0.35 (before: 0.75, 0.54, 0.45, 0.37). The fox's shoulder blades also move with its front
+  legs now (60% of the dog's swing); they were left out of its rig map.
+
 ### Motion matching (the human)
 
 - **Database** (`training/build_motion_db.py`): CMU subject 16 (walks, veers, 90-degree turns, slow stops; runs with
@@ -233,6 +245,15 @@ current pose + joint velocities ──────────────┘   
   The walk now has 7 degrees of swivel and 5.6 of drop. The chest keeps its own turn, so the shoulders counter-rotate
   against the hips as men's do. The step width (feet ~20 cm apart) is already wider than the filmed man's, and the
   arms swing beside the body without crossing in front of it.
+- **Movement styles**: each of 100STYLE's 100 styles is its own small file. `MotionDB.addStyle` appends one to the
+  database; its frames are tagged with the style and use the base's feature normalisation, so costs compare.
+  - A character set to a style (`NeuralHuman.setStyle`) searches only that style's frames for standing and moving, and
+    the base's for jumps and crouching. It falls back to the base if the style has nothing usable.
+  - It moves at the style's own recorded paces: the medians of its forward, sideways and backward walks and runs.
+    Old shuffles at 0.22 m/s; Angry strides at 1.7.
+  - The base walk's finishing touches are off for a style (arm swing, trunk lean, hip tone, run form, straightened
+    wrists), so the style plays as recorded.
+  - Planted feet slide no more than in the base motion (0.11-0.21 m/s against 0.12-0.33).
 - **Running form, crouch and jumps against filmed references**: a real runner and sprinter (side view, the same pose
   tracker on both): the trunk now leans 4 degrees further into a jog and 11 into a sprint, and the running arms swing
   wider about their average and further back (the recorded runners' never went behind the body). A game's combat crouch
@@ -451,6 +472,8 @@ python3 training/train_human.py --data data/100STYLE --styles Neutral --kinds FW
     --rollout 30 --rollout-detach 10 --rollout-epochs 16 --out out_h/
 python3 training/parity.py out_h/ out_h/parity.json humannet
 python3 training/to_gguf.py out_h/ models/Movy-Humans.gguf humannet
+python3 training/build_motion_db.py --data data/100STYLE --cmu data/cmu --out models/Movy-Moves.gguf   # the motion database
+python3 training/build_styles.py --data data/100STYLE --out models/styles                               # the 100 styles (~4 min)
 ```
 
 Both scripts take `--experts`, `--hidden`, `--batch`, `--threads`, `--noise` (noise on the input pose), `--quant`

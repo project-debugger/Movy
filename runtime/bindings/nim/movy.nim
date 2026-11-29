@@ -32,6 +32,8 @@ proc movy_char_positions(c: MovyChar, output: ptr cfloat) {.importc, cdecl.}
 proc movy_char_rotations(c: MovyChar, output: ptr cfloat) {.importc, cdecl.}
 proc movy_char_root(c: MovyChar, output: ptr cfloat) {.importc, cdecl.}
 proc movy_char_speed(c: MovyChar): cfloat {.importc, cdecl.}
+proc movy_db_add_style(db: MovyDb, path: cstring): cint {.importc, cdecl.}
+proc movy_char_set_style(c: MovyChar, style: cint): cint {.importc, cdecl.}
 
 type Character* = object
   p: MovyChar
@@ -51,5 +53,10 @@ proc rotations*(c: Character): seq[array[4, float32]] =
   result = newSeq[array[4, float32]](c.n); movy_char_rotations(c.p, cast[ptr cfloat](addr result[0]))
 proc root*(c: Character): array[3, float32] = movy_char_root(c.p, cast[ptr cfloat](addr result[0]))
 proc speed*(c: Character): float32 = movy_char_speed(c.p)
+proc addStyle*(db: MovyDb, path: string): int =
+  ## adds a movement style (models/styles/<Style>.gguf); returns its index
+  result = movy_db_add_style(db, path).int
+  if result < 0: raise newException(IOError, "movy: " & $movy_last_error())
+proc setStyle*(c: Character, style: int) = discard movy_char_set_style(c.p, style.cint)
 proc free*(c: Character) = movy_char_free(c.p)
 proc free*(db: MovyDb) = movy_db_free(db)

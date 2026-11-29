@@ -22,6 +22,13 @@ public final class MovyDatabase {
     deinit { movy_db_free(ptr) }
     public func joint(_ name: String) -> Int? { let j = movy_joint_find(ptr, name); return j < 0 ? nil : Int(j) }
     public func jointName(_ j: Int) -> String { String(cString: movy_joint_name(ptr, Int32(j))) }
+    /// adds a movement style (models/styles/<Style>.gguf, one of 100STYLE's 100); returns its index
+    public func addStyle(path: String) throws -> Int {
+        let i = movy_db_add_style(ptr, path)
+        if i < 0 { throw MovyError(description: "movy: " + String(cString: movy_last_error())) }
+        return Int(i)
+    }
+    public func styleName(_ i: Int) -> String { movy_style_name(ptr, Int32(i)).map { String(cString: $0) } ?? "" }
 }
 
 public final class MovyCharacter {
@@ -49,6 +56,8 @@ public final class MovyCharacter {
     }
     public var root: (x: Float, z: Float, yaw: Float) { var r = [Float](repeating: 0, count: 3); movy_char_root(ptr, &r); return (r[0], r[1], r[2]) }
     public var speed: Float { movy_char_speed(ptr) }
+    /// the movement style (0: the base motion; else an index from MovyDatabase.addStyle)
+    public var style: Int { get { Int(movy_char_get_style(ptr)) } set { _ = movy_char_set_style(ptr, Int32(newValue)) } }
 
     private func refresh() {
         movy_char_positions(ptr, &pbuf); movy_char_rotations(ptr, &rbuf)

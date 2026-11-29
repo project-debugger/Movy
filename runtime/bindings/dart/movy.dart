@@ -38,6 +38,8 @@ final _charPositions = _lib.lookupFunction<Void Function(Pointer<Void>, Pointer<
 final _charRotations = _lib.lookupFunction<Void Function(Pointer<Void>, Pointer<Float>), void Function(Pointer<Void>, Pointer<Float>)>('movy_char_rotations');
 final _charRoot = _lib.lookupFunction<Void Function(Pointer<Void>, Pointer<Float>), void Function(Pointer<Void>, Pointer<Float>)>('movy_char_root');
 final _charSpeed = _lib.lookupFunction<Float Function(Pointer<Void>), double Function(Pointer<Void>)>('movy_char_speed');
+final _addStyle = _lib.lookupFunction<Int32 Function(Pointer<Void>, Pointer<Utf8>), int Function(Pointer<Void>, Pointer<Utf8>)>('movy_db_add_style');
+final _setStyle = _lib.lookupFunction<Int32 Function(Pointer<Void>, Int32), int Function(Pointer<Void>, int)>('movy_char_set_style');
 
 class MovyDatabase {
   final Pointer<Void> ptr;
@@ -51,6 +53,8 @@ class MovyDatabase {
     return MovyDatabase._(db);
   }
   int joint(String name) { final p = name.toNativeUtf8(); final j = _jointFind(ptr, p); malloc.free(p); return j; }
+  /// adds a movement style (models/styles/<Style>.gguf, one of 100STYLE's 100); returns its index
+  int addStyle(String path) { final p = path.toNativeUtf8(); final i = _addStyle(ptr, p); malloc.free(p); if (i < 0) throw StateError('movy: ${_lastError().toDartString()}'); return i; }
   void dispose() => _dbFree(ptr);
 }
 
@@ -73,5 +77,7 @@ class MovyCharacter {
   Float32List get rotations { _charRotations(ptr, _rot); return _rot.asTypedList(db.jointCount * 4); }
   List<double> get root { _charRoot(ptr, _root); return [_root[0], _root[1], _root[2]]; }
   double get speed => _charSpeed(ptr);
+  /// moves in a style from MovyDatabase.addStyle (0: the base motion)
+  set style(int i) => _setStyle(ptr, i);
   void dispose() { _charFree(ptr); calloc.free(_in); calloc.free(_pos); calloc.free(_rot); calloc.free(_root); }
 }

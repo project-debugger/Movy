@@ -49,6 +49,14 @@ pub mod sys {
         pub fn movy_clip_count(db: *const movy_db) -> c_int;
         pub fn movy_frame_count(db: *const movy_db) -> c_int;
         pub fn movy_stand_pose(db: *const movy_db, axes: c_int, out_xyz: *mut c_float);
+        pub fn movy_db_add_style(db: *mut movy_db, path: *const c_char) -> c_int;
+        pub fn movy_db_add_style_memory(db: *mut movy_db, data: *const c_void, size: usize) -> c_int;
+        pub fn movy_style_count(db: *const movy_db) -> c_int;
+        pub fn movy_style_name(db: *const movy_db, style: c_int) -> *const c_char;
+        pub fn movy_style_description(db: *const movy_db, style: c_int) -> *const c_char;
+        pub fn movy_style_find(db: *const movy_db, name: *const c_char) -> c_int;
+        pub fn movy_char_set_style(c: *mut movy_char, style: c_int) -> c_int;
+        pub fn movy_char_get_style(c: *const movy_char) -> c_int;
         pub fn movy_char_new(db: *const movy_db, x: c_float, z: c_float, yaw: c_float) -> *mut movy_char;
         pub fn movy_char_free(c: *mut movy_char);
         pub fn movy_char_teleport(c: *mut movy_char, x: c_float, z: c_float, yaw: c_float);
@@ -156,6 +164,34 @@ impl Database {
     }
     pub fn clip_count(&self) -> usize { unsafe { sys::movy_clip_count(self.ptr.as_ptr()) as usize } }
     pub fn frame_count(&self) -> usize { unsafe { sys::movy_frame_count(self.ptr.as_ptr()) as usize } }
+    /// Adds a movement style (`models/styles/<Style>.gguf`, one of 100STYLE's 100); returns its index for
+    /// [`Character::set_style`]. Needs `&mut`: add styles before sharing the database between threads.
+    pub fn add_style<P: AsRef<Path>>(&mut self, path: P) -> Result<usize, Error> {
+        let p = CString::new(path.as_ref().to_string_lossy().as_bytes()).map_err(|_| Error("path contains a NUL byte".into()))?;
+        let i = unsafe { sys::movy_db_add_style(self.ptr.as_ptr(), p.as_ptr()) };
+        if i < 0 { Err(last_error()) } else { Ok(i as usize) }
+    }
+    /// A style from the file's bytes.
+    pub fn add_style_bytes(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        let i = unsafe { sys::movy_db_add_style_memory(self.ptr.as_ptr(), bytes.as_ptr().cast(), bytes.len()) };
+        if i < 0 { Err(last_error()) } else { Ok(i as usize) }
+    }
+    /// 1 + the styles added (style 0 is the base motion).
+    pub fn style_count(&self) -> usize { unsafe { sys::movy_style_count(self.ptr.as_ptr()) as usize } }
+    pub fn style_name(&self, style: usize) -> Option<&str> {
+        let p = unsafe { sys::movy_style_name(self.ptr.as_ptr(), style as c_int) };
+        if p.is_null() { None } else { unsafe { CStr::from_ptr(p) }.to_str().ok() }
+    }
+    pub fn style_description(&self, style: usize) -> Option<&str> {
+        let p = unsafe { sys::movy_style_description(self.ptr.as_ptr(), style as c_int) };
+        if p.is_null() { None } else { unsafe { CStr::from_ptr(p) }.to_str().ok() }
+    }
+    /// Index of an added style by name ("Zombie", ...).
+    pub fn style(&self, name: &str) -> Option<usize> {
+        let n = CString::new(name).ok()?;
+        let i = unsafe { sys::movy_style_find(self.ptr.as_ptr(), n.as_ptr()) };
+        if i < 0 { None } else { Some(i as usize) }
+    }
     /// The stand pose rotations are measured from (pose your skeleton like this once to bind it).
     pub fn stand_pose(&self, axes: Axes) -> Vec<[f32; 3]> {
         let mut v = vec![[0.0f32; 3]; self.joint_count()];
@@ -207,6 +243,9 @@ impl<'db> Character<'db> {
     pub fn contacts(&self) -> [f32; 4] { let mut c = [0.0f32; 4]; unsafe { sys::movy_char_contacts(self.ptr.as_ptr(), c.as_mut_ptr()) }; c }
     /// Ground speed, m/s (smoothed).
     pub fn speed(&self) -> f32 { unsafe { sys::movy_char_speed(self.ptr.as_ptr()) } }
+    /// Moves in a style from [`Database::add_style`] (0: the base motion); returns the style now set.
+    pub fn set_style(&mut self, style: usize) -> usize { unsafe { sys::movy_char_set_style(self.ptr.as_ptr(), style as c_int) as usize } }
+    pub fn style(&self) -> usize { unsafe { sys::movy_char_get_style(self.ptr.as_ptr()) as usize } }
     pub fn state(&self) -> State {
         match unsafe { sys::movy_char_state(self.ptr.as_ptr()) } { 1 => State::Jumping, 2 => State::Crouched, _ => State::Moving }
     }
@@ -260,6 +299,19 @@ mod tests {
         let z: Vec<f32> = handles.into_iter().map(|h| h.join().unwrap()).collect();
         assert_eq!(z[0], z[2]);
         assert!(z[0] > z[1]);
+    }
+
+    #[test]
+    fn styles() {
+        let mut db = db();
+        let old = db.add_style(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../models/styles/Old.gguf")).expect("style");
+        assert_eq!(db.style_name(old), Some("Old"));
+        assert_eq!(db.style("Old"), Some(old));
+        assert!(db.add_style("/no/such.gguf").is_err());
+        let mut c = Character::new(&db);
+        assert_eq!(c.set_style(old), old);
+        for _ in 0..300 { c.update(&Input { movement: [0.0, 1.0], ..Default::default() }, 1.0 / 60.0); }
+        assert!(c.speed() < 0.5, "an old man's walk: {}", c.speed());
     }
 
     #[test]
