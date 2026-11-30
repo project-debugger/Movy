@@ -47,7 +47,7 @@ export const ANIMAL_MODELS = {
     },
   },
   wolf: {
-    name: 'Wolf', file: 'wolf.glb', hips: 0.72, muscleType: 'canid', style: { track: 0.55, soleStep: true, tail: { hz: [5, 2], damping: 0.45 } },
+    name: 'Wolf', file: 'wolf.glb', hips: 0.72, muscleType: 'canid', style: { track: 0.55, soleStep: true, stepTurn: 0.3, tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Wolf', author: 'HiagoTadeu', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/9e7aceacef0f4486b605abdf1f62e4ac' },
     rig: {
       root: 'Root_01', pelvis: 'Spine_06_02', spine: ['Spine_05_03', 'Spine_04_04', 'Spine_03_05', 'Spine_02_06', 'Spine_01_07'],

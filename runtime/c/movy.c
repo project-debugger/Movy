@@ -134,7 +134,7 @@ struct movy_db {
   int *clipStart, *clipLen; uint8_t *clipKind; char **clipName;
   int *clipOf, *clipEnd;
   float *feat, mean[D], scale[D];
-  uint8_t *ok, *tag, *jumpStart; int *landOf; float *futMax;
+  uint8_t *ok, *tag, *jumpStart, *back; int *landOf; float *futMax; /* back: backward walks / runs, for strafing only */
   float stand[MJ * 3];
   int child[MJ]; /* the joint each joint's bone points to (-1: an end joint) */
   unsigned char *blob; /* the file (while loading) */
@@ -254,6 +254,11 @@ static int build_futmax(movy_db *db, int c0, int c1) {
   return 1;
 }
 
+/* backward walking and running (100STYLE's BW / BR) of clips [c0, c1): for strafing only - pulled back without a
+   facing to hold, the body turns round on its feet instead of backing away */
+static void mark_back(movy_db *db, int c0, int c1) {
+  for (int c = c0; c < c1; c++) { const int b = strstr(db->clipName[c], "_BW.") || strstr(db->clipName[c], "_BR."); memset(db->back + db->clipStart[c], b, db->clipLen[c]); }
+}
 static int build_tags(movy_db *db) {
   const int F = db->F; float L[MJ * 3];
   float *hy = (float *)malloc(F * sizeof(float));
@@ -262,6 +267,8 @@ static int build_tags(movy_db *db) {
   for (int f = 0; f < F; f++) { db_pose(db, f, 0, L); hy[f] = L[db->J[J_HIPS] * 3 + 1]; db->landOf[f] = -1; }
   float stand = hy[db->clipStart[db->idleClip >= 0 ? db->idleClip : 0]]; if (stand == 0) stand = 0.99f;
   if (!build_futmax(db, 0, db->nclips)) { free(hy); return 0; }
+  db->back = (uint8_t *)calloc(F, 1); if (!db->back) { free(hy); set_err("out of memory"); return 0; }
+  mark_back(db, 0, db->nclips);
   for (int c = 0; c < db->nclips; c++) {
     const int s = db->clipStart[c], n = db->clipLen[c];
     if (db->clipKind[c] == CROUCH) { memset(db->tag + s, CROUCH, n); db->canCrouch = 1; }
@@ -288,7 +295,7 @@ static int build_tags(movy_db *db) {
 static void db_range(const movy_db *db, int style, int want, int *r0, int *r1) {
   const struct mstyle *st = &db->styles[want == LOCO && style > 0 && style < db->nstyles ? style : 0]; *r0 = st->start; *r1 = st->end;
 }
-static double db_search(const movy_db *db, const float *q, int banF, int banMir, int want, double maxFut, int style, int *outF, int *outM) {
+static double db_search(const movy_db *db, const float *q, int banF, int banMir, int want, double maxFut, int style, int noBack, int *outF, int *outM) {
   float qn[D]; const float *feat = db->feat;
   const uint8_t *allow = want == JUMP ? db->jumpStart : db->tag; const int wv = want == JUMP ? 1 : want;
   for (int d = 0; d < D; d++) qn[d] = (float)(((double)q[d] - db->mean[d]) * db->scale[d]);
@@ -297,7 +304,7 @@ static double db_search(const movy_db *db, const float *q, int banF, int banMir,
   int r0, r1; db_range(db, style, want, &r0, &r1);
   for (int e = r0 * 2, n = r1 * 2; e < n; e++) {
     const int f = e >> 1;
-    if (!db->ok[f] || allow[f] != wv || db->futMax[f] > maxFut || ((e & 1) == bm && f >= lo && f <= hi)) continue;
+    if (!db->ok[f] || allow[f] != wv || db->futMax[f] > maxFut || (noBack && db->back[f]) || ((e & 1) == bm && f >= lo && f <= hi)) continue;
     double c = 0; const float *o = feat + (size_t)e * D;
     for (int d = 0; d < D && c < bc; d++) { const double t = (double)o[d] - qn[d]; c += t * t; }
     if (c < bc) { bc = c; best = e; }
@@ -322,7 +329,7 @@ static void db_free_parts(movy_db *db) {
   if (db->clipName) for (int c = 0; c < db->nclips; c++) free(db->clipName[c]);
   free(db->names); free(db->parent); free(db->rest); free(db->swap);
   free(db->clipStart); free(db->clipLen); free(db->clipKind); free(db->clipName); free(db->clipOf); free(db->clipEnd);
-  free(db->feat); free(db->ok); free(db->tag); free(db->jumpStart); free(db->landOf); free(db->futMax); free(db->blob);
+  free(db->feat); free(db->ok); free(db->tag); free(db->jumpStart); free(db->back); free(db->landOf); free(db->futMax); free(db->blob);
   free(db->pose); free(db->root); free(db->contact);
   if (db->styles) for (int i = 0; i < db->nstyles; i++) { free(db->styles[i].name); free(db->styles[i].desc); }
   free(db->styles);
@@ -659,11 +666,12 @@ int movy_db_add_style_memory(movy_db *db, const void *data, size_t size) {
   uint8_t *ok = (uint8_t *)realloc(db->ok, NF); if (ok) db->ok = ok;
   uint8_t *tg = (uint8_t *)realloc(db->tag, NF); if (tg) db->tag = tg;
   uint8_t *jsx = (uint8_t *)realloc(db->jumpStart, NF); if (jsx) db->jumpStart = jsx;
+  uint8_t *bk = (uint8_t *)realloc(db->back, NF); if (bk) db->back = bk;
   int *lo = (int *)realloc(db->landOf, NF * sizeof(int)); if (lo) db->landOf = lo;
   float *fm = (float *)realloc(db->futMax, NF * sizeof(float)); if (fm) db->futMax = fm;
   float *ft = (float *)realloc(db->feat, (size_t)NF * 2 * D * sizeof(float)); if (ft) db->feat = ft;
   struct mstyle *sty = (struct mstyle *)realloc(db->styles, (db->nstyles + 1) * sizeof(struct mstyle)); if (sty) db->styles = sty;
-  if (!cs || !cl || !ck || !cn || !co || !ce || !ok || !tg || !jsx || !lo || !fm || !ft || !sty) { jfree(&m); set_err("out of memory"); return -1; }
+  if (!cs || !cl || !ck || !cn || !co || !ce || !ok || !tg || !jsx || !bk || !lo || !fm || !ft || !sty) { jfree(&m); set_err("out of memory"); return -1; }
   for (int k = 0, f = F0; k < nc; k++) {
     const int len = (int)clips->items[k].items[1].num; const jv *nmv = clips->items[k].n > 2 ? &clips->items[k].items[2] : NULL;
     db->clipStart[c0 + k] = f; db->clipLen[c0 + k] = len; db->clipKind[c0 + k] = LOCO; db->clipName[c0 + k] = mstrdup(nmv && nmv->str ? nmv->str : "");
@@ -675,6 +683,7 @@ int movy_db_add_style_memory(movy_db *db, const void *data, size_t size) {
   st->name = mstrdup(name->str); st->desc = mstrdup(desc && desc->str ? desc->str : ""); st->start = F0; st->end = NF;
   jfree(&m);
   if (!build_features(db, F0, NF, 0) || !build_futmax(db, c0, db->nclips)) return -1;
+  mark_back(db, c0, db->nclips);
   st->walk = style_speed(db, c0, db->nclips, "_FW."); st->run = style_speed(db, c0, db->nclips, "_FR.");
   st->sideWalk = style_speed(db, c0, db->nclips, "_SW."); st->sideRun = style_speed(db, c0, db->nclips, "_SR.");
   st->backWalk = style_speed(db, c0, db->nclips, "_BW."); st->backRun = style_speed(db, c0, db->nclips, "_BR.");
@@ -719,7 +728,7 @@ void movy_stand_pose(const movy_db *db, int axes, float *out) {
 }
 
 /* ------------------------------------------------------------------------------------------------ character */
-typedef struct { int on; double a[2], t[2], off[2], gx, gz; } footlock;
+typedef struct { int on; double a[2], t[2], off[2], gx, gz; int re; double reu, redur, rea[2]; } footlock;
 
 struct movy_char {
   const movy_db *db;
@@ -728,6 +737,7 @@ struct movy_char {
   /* movement style (movy_char_set_style; 0: the base): its paces replace speeds[] and the strafe caps */
   int mstyle; double baseSpeeds[5], stSide, stBack, stSideRun, stBackRun, stMaxWalk;
   int hasStyleArms; double styleArms[8][3]; /* the style's arms in the chest's frame, kept when crouching */
+  int strafing, hasPfYaw; double pfYaw, turnRate;
   /* controller */
   movy_input cmd; int act, gait;
   double pos[2], yaw, faceYaw, rootVel[2], speed, speedAvg, clock, acc, prevPos[2], prevYaw, rXZ[2], ryaw, runDir, aimYaw; int hasRunDir;
@@ -755,6 +765,8 @@ static void ch_toWorld(movy_char *c) {
    with two-bone IK, the knee bending toward the recorded knee (plus a little forward; out over the toes crouched) */
 static void ch_plantFeet(movy_char *c, float *w, double dt) {
   const movy_db *db = c->db; const int *J = db->J;
+  /* how fast the body is turning (rad/s), for the feet's steps in a turn-round */
+  c->turnRate = c->hasPfYaw ? fabs(wrapA(c->yaw - c->pfYaw)) / fmax(dt, 1e-4) : 0; c->pfYaw = c->yaw; c->hasPfYaw = 1;
   { const double kh = 1 - exp(-dt / 0.06); for (int k = 0; k < 2; k++) c->heelS[k] += (c->contacts[k * 2] - c->heelS[k]) * kh; }
   for (int side = 0; side < 2; side++) {
     const int h = J[side ? J_RHIP : J_LHIP], k = J[side ? J_RKNEE : J_LKNEE], a = J[side ? J_RANKLE : J_LANKLE], t = J[side ? J_RTOE : J_LTOE], e = J[side ? J_RTOEEND : J_LTOEEND];
@@ -762,21 +774,31 @@ static void ch_plantFeet(movy_char *c, float *w, double dt) {
     const int heel = c->contacts[side * 2], ball = c->contacts[side * 2 + 1], on = heel > ball ? heel : ball;
     const double Ax = w[a * 3], Ay = w[a * 3 + 1], Az = w[a * 3 + 2], Tx = w[t * 3], Tz = w[t * 3 + 2];
     if (!L->on && on > 0.5) { L->on = 1; L->a[0] = Ax; L->a[1] = Az; L->t[0] = Tx; L->t[1] = Tz; }
-    else if (L->on && on < 0.3) { L->on = 0; L->off[0] = L->gx - Ax; L->off[1] = L->gz - Az; }
-    double gx, gz;
-    if (L->on) {
+    else if (L->on && on < 0.3) { L->on = 0; L->re = 0; L->off[0] = L->gx - Ax; L->off[1] = L->gz - Az; }
+    double gx, gz, lift = 0;
+    if (L->on && L->re) {
+      /* a quick step: the foot lifts a little and is placed where the recording's foot now is */
+      L->reu = fmin(1, L->reu + dt / L->redur); const double e2 = L->reu * L->reu * (3 - 2 * L->reu);
+      gx = lerpd(L->rea[0], Ax, e2); gz = lerpd(L->rea[1], Az, e2); lift = 0.03 * sin(PI * L->reu);
+      if (L->reu >= 1) { L->re = 0; L->a[0] = Ax; L->a[1] = Az; L->t[0] = Tx; L->t[1] = Tz; }
+    } else if (L->on) {
       if (ball < 0.5) { L->t[0] = L->a[0] + (Tx - Ax); L->t[1] = L->a[1] + (Tz - Az); }
+      const double dxx = Tx - L->t[0], dzz = Tz - L->t[1], dd0 = sqrt(dxx * dxx + dzz * dzz);
       const double kk = 1 - exp(-dt / 0.4);
       L->a[0] += (Ax - L->a[0]) * kk; L->a[1] += (Az - L->a[1]) * kk; L->t[0] += (Tx - L->t[0]) * kk; L->t[1] += (Tz - L->t[1]) * kk;
+      /* turning round fast, a planted foot that falls 8 cm behind the recording's takes a quick step there */
+      const footlock *other = &c->locks[1 - side];
+      if (c->turnRate > 1.5 && dd0 > 0.08 && !other->re && other->on) { L->re = 1; L->reu = 0; L->redur = 0.22; L->rea[0] = L->a[0]; L->rea[1] = L->a[1]; }
       const double hw = clampd((c->heelS[side] - 0.3) / 0.4, 0, 1), px = L->t[0] + (Ax - Tx), pz = L->t[1] + (Az - Tz);
       gx = lerpd(px, L->a[0], hw); gz = lerpd(pz, L->a[1], hw); L->a[0] = gx; L->a[1] = gz;
+      if (L->re) { L->rea[0] = gx; L->rea[1] = gz; }
     } else { const double fade = exp(-dt / 0.08); L->off[0] *= fade; L->off[1] *= fade; gx = Ax + L->off[0]; gz = Az + L->off[1]; }
     L->gx = gx; L->gz = gz;
     if (!c->footLock) continue;
     const double Hx = w[h * 3], Hy = w[h * 3 + 1], Hz = w[h * 3 + 2], Kx = w[k * 3], Ky = w[k * 3 + 1], Kz = w[k * 3 + 2];
     const double l1 = db->rest[k], l2 = db->rest[a], reach = l1 + l2;
     const double netDist = len3(Ax - Hx, Ay - Hy, Az - Hz), hard = fmin(reach * 0.995, fmax(netDist, reach * 0.97)), soft = reach - hard;
-    double nx = gx - Hx, ny = Ay - Hy, nz = gz - Hz; double dist = len3(nx, ny, nz); if (!(dist > 0)) dist = 1e-6;
+    double nx = gx - Hx, ny = Ay + lift - Hy, nz = gz - Hz; double dist = len3(nx, ny, nz); if (!(dist > 0)) dist = 1e-6;
     const double dd = dist > hard ? hard + soft * (1 - exp(-(dist - hard) / soft)) : dist; nx /= dist; ny /= dist; nz /= dist;
     const double Ex = Hx + nx * dd, Ey = Hy + ny * dd, Ez = Hz + nz * dd, sx = Ex - Ax, sy = Ey - Ay, sz = Ez - Az;
     const int fj[3] = {a, t, e};
@@ -880,7 +902,7 @@ static desired_t ch_desired(movy_char *c) {
   desired_t r; const movy_input *in = &c->cmd; const int g = c->gait;
   double mvx, mvz, fx, fz; axes_ground_in(c->axes, in->move[0], in->move[1], &mvx, &mvz); axes_ground_in(c->axes, in->face[0], in->face[1], &fx, &fz);
   double mag = sqrt(mvx * mvx + mvz * mvz); if (mag > 1) mag = 1;
-  const int hasFace = sqrt(fx * fx + fz * fz) > 1e-3; const double face = hasFace ? atan2(fx, fz) : 0;
+  const int hasFace = sqrt(fx * fx + fz * fz) > 1e-3; const double face = hasFace ? atan2(fx, fz) : 0; c->strafing = hasFace;
   if (mag < 0.05) { r.v[0] = r.v[1] = 0; r.yaw = hasFace ? face : c->faceYaw; r.moving = 0; c->aimYaw = 0; return r; }
   const double gs = c->speeds[g >= 0 && g <= 4 ? g : 0]; const int fast = g == MOVY_JOG || g == MOVY_RUN || g == MOVY_SPRINT;
   double sp = g == MOVY_WALK || g == MOVY_CROUCH ? fmax(c->mstyle ? 0 : c->speeds[MOVY_CROUCH], gs * fmax(0.7, mag)) : gs * (mag > 0.6 ? 1 : 0.6);
@@ -963,16 +985,16 @@ static void ch_mmStep(movy_char *c, double dt) {
     }
     const int sty = c->mstyle; int r0, r1; db_range(db, sty, want, &r0, &r1);
     const double maxFut = sty ? (c->gait == MOVY_WALK ? c->stMaxWalk : INFINITY) : c->gait == MOVY_WALK ? 2.0 : c->gait == MOVY_CROUCH ? 1.7 : c->gait == MOVY_JOG ? 3.6 : INFINITY;
-    int bf, bm; double bc;
+    int bf, bm; double bc; const int noBack = !c->strafing;
     if (jump) { ch_searchVaried(c, JUMP, &bf, &bm); bc = 0; }
     else {
-      bc = db_search(db, c->q, c->f, c->mir, want, maxFut, sty, &bf, &bm);
+      bc = db_search(db, c->q, c->f, c->mir, want, maxFut, sty, noBack, &bf, &bm);
       /* (a style with nothing under the speed limit: any of its frames; then the base's) */
-      if (bf < 0 && sty) bc = db_search(db, c->q, c->f, c->mir, want, INFINITY, sty, &bf, &bm);
-      if (bf < 0 && sty) bc = db_search(db, c->q, c->f, c->mir, want, maxFut, 0, &bf, &bm);
+      if (bf < 0 && sty) bc = db_search(db, c->q, c->f, c->mir, want, INFINITY, sty, noBack, &bf, &bm);
+      if (bf < 0 && sty) bc = db_search(db, c->q, c->f, c->mir, want, maxFut, 0, noBack, &bf, &bm);
     }
     const int kind = db->tag[c->f], inStyle = kind != LOCO || (c->f >= r0 && c->f < r1);
-    const int fits = (kind == want || (kind == JUMP && want == LOCO)) && db->futMax[c->f] <= maxFut && inStyle;
+    const int fits = (kind == want || (kind == JUMP && want == LOCO)) && db->futMax[c->f] <= maxFut && inStyle && !(noBack && db->back[c->f]);
     const double cur = db->ok[c->f] && fits && !jump ? db_cost(db, c->q, c->f, c->mir) : INFINITY;
     if (bf >= 0 && (jump || cur == INFINITY || (bc < cur * 0.85 - 0.05 && c->clock - c->lastSwitch >= 0.2))) {
       c->lastSwitch = c->clock;

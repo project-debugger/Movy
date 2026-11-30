@@ -275,11 +275,16 @@ export class NeuralAnimal {
     // a bear or wolf was asked for circles tighter than any in the dog data, and stepped up and down on the spot,
     // its paws travelling 0.4-0.5 hip heights a step against 1.2-1.4 walking straight. Smaller animals keep the
     // dog's rate per real second.)
-    // On the move a turn also keeps a radius of at least ~1.9 hip heights (0.9 in the network's dog units), as in the
+    // On the move a big animal's turn also keeps a radius of up to ~1.9 hip heights (0.9 in the network's dog units), as in the
     // dog's own circles: the network's space is the dog's for every species, so a big animal's steady circle in real
     // time (its clock runs slower) is a tighter one to the network - a bear walking a circle the dog walks with
     // 1.2-hip-height steps pivoted on the spot. Standing turns still pivot freely
-    const free = clamp(4.5 / Math.max(v, 0.1), 1.6, 3.5), wR = clamp((v - 0.3) / 0.4, 0, 1);
+    // (only for animals whose clock is slower than the dog's: the dog, fox and cat turn as sharply as the data has it -
+    // limited for every species, turns read as a ship's)
+    const free = clamp(4.5 / Math.max(v, 0.1), 1.6, 3.5), big = clamp((1 - this.timeScale) / 0.1, 0, 1), slow = clamp((1 - this.timeScale) / 0.35, 0, 1);
+    // (walking, fully for any big animal - its paws need the room; trotting and faster only for the biggest, the bear:
+    // the wolf turns quickly at speed, 1.1 s for 90 degrees against 1.35 limited)
+    const wR = clamp((v - 0.3) / 0.4, 0, 1) * big * lerp(1, slow > 0.9 ? 1 : 0, clamp((v - 1.0) / 0.6, 0, 1));
     const rate = lerp(free, Math.min(free, v / 0.9), wR) * (this.style.turnRate || 1), mx = rate / 60 / Math.sqrt(Math.max(1, this.timeScale));
     if (Math.abs(d) > mx) { this.turnSign = Math.sign(d); yaw = cur + Math.sign(d) * mx; } else this.turnSign = 0;
     const dirRate = Math.abs(wrapA(yaw - cur)) * 60;
