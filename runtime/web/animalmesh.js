@@ -22,6 +22,8 @@ const HEAD_LIMIT = { yaw: 40, up: 30, down: 50, roll: 10 }, NECK_LIMIT = { yaw: 
 //   hind.L/R:  [thigh, shin, metatarsus|null] + tip; tail: base to tip
 // carriage: 'model' keeps the species' own neck/head carriage (moved by the network's neck motion, at most carriageLimit degrees),
 //   default is the dog's; headLift (degrees) raises the dog's neck and head for species that carry the head higher
+//   (negative: lower, as a bear's, at or below its shoulder hump); skinSeparate: skin weighted to two legs at once is
+//   moved onto the body (see separateLimbs; only where the model needs it: the cat)
 // style: speed (gait speed factor), cadence (step-rate factor on top of size), maxGait 'run' (no gallop), bound (paired legs: hopping),
 //   legReach (network legs longer than the model's: straighter legs), metaStiff (0-1: lower leg pulled toward the body's down axis),
 //   gait 'rabbit' (legs and back from rabbitgait.js: hop-walk and half-bound), gaitSpeed ({ walk, run, sprint } speed factors),
@@ -74,7 +76,7 @@ export const ANIMAL_MODELS = {
     },
   },
   cat: {
-    name: 'Cat', file: 'cat.glb', hips: 0.25, muscleType: 'felid', style: { cadence: 0.91, track: 0.65, stepTurn: 0.5 },
+    name: 'Cat', file: 'cat.glb', hips: 0.25, muscleType: 'felid', style: { cadence: 0.91, track: 0.65, stepTurn: 0.5, skinSeparate: true },
     credit: { title: 'Cat - Walking', author: 'pamoan10', license: 'CC BY-NC 4.0', url: 'https://sketchfab.com/3d-models/827aa2c7951747599629700703050673' },
     rig: {
       root: 'CATRigHub001_01', pelvis: 'CATRigHub001_01', spine: ['CATRigSpine1_010', 'CATRigSpine7_011', 'CATRigSpine8_012', 'CATRigSpine4_013', 'CATRigSpine5_014', 'CATRigHub002_015'],
@@ -87,7 +89,7 @@ export const ANIMAL_MODELS = {
     },
   },
   bear: {
-    name: 'Brown bear', file: 'bear.glb', hips: 0.95, muscleType: 'ursid', style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.35, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4, hindPlant: 1, track: 1.1, soleStep: true, stepTurn: 0.25 },
+    name: 'Brown bear', file: 'bear.glb', hips: 0.95, muscleType: 'ursid', headLift: -18, style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.35, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4, hindPlant: 1, track: 1.1, soleStep: true, stepTurn: 0.25, skinSeparate: true },
     credit: { title: 'Bear', author: 'Nyilonelycompany', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27' },
     rig: {
       root: 'spine.004_02', pelvis: 'spine.004_02', spine: ['spine.005_04', 'spine.006_05', 'spine.007_06', 'spine.008_07'],
@@ -264,8 +266,10 @@ class AnimalBodyFX {
         }
         uni.uUseDQ.value = globalThis.MOVY_NO_DQS || uneven > 0.02 ? 0 : 1; dqTex.needsUpdate = true;
       };
-      for (const mat of [].concat(o.material)) {
-        mat.onBeforeCompile = (sh) => {
+      // the shader patch: dual-quaternion skinning and the muscles, for the body as drawn AND for its shadow (the shadow
+      // pass draws with its own depth material; left to three.js's it skinned the old linear way and without muscles,
+      // so the shadow showed the stretched, pinched body the colour pass had fixed)
+      const patch = (sh) => {
           Object.assign(sh.uniforms, uni);
           const DQ = `#ifdef USE_SKINNING
             vec4 dq_q = vec4(0.0), dq_d = vec4(0.0); float dq_s = 0.0;
@@ -280,8 +284,9 @@ class AnimalBodyFX {
             }
           #endif`;
           sh.vertexShader = 'uniform sampler2D uMuscleTex;\nuniform float uMuscleUnit;\nuniform sampler2D uDQ;\nuniform float uUseDQ;\nattribute vec3 aMuscle;\n' + sh.vertexShader
-            .replace('#include <skinnormal_vertex>', `${DQ}
-          #ifdef USE_SKINNING
+            .replace('#include <skinbase_vertex>', `#include <skinbase_vertex>
+          ${DQ}`)
+            .replace('#include <skinnormal_vertex>', `#ifdef USE_SKINNING
             if (uUseDQ > 0.5) { vec3 n = (bindMatrix * vec4(objectNormal, 0.0)).xyz; n += 2.0 * cross(dq_q.xyz, cross(dq_q.xyz, n) + dq_q.w * n); objectNormal = normalize((bindMatrixInverse * vec4(n, 0.0)).xyz);
               #ifdef USE_TANGENT
               vec3 tg = (bindMatrix * vec4(objectTangent, 0.0)).xyz; tg += 2.0 * cross(dq_q.xyz, cross(dq_q.xyz, tg) + dq_q.w * tg); objectTangent = normalize((bindMatrixInverse * vec4(tg, 0.0)).xyz);
@@ -309,10 +314,15 @@ class AnimalBodyFX {
                    + texelFetch(uMuscleTex, ivec2(int(skinIndex.z), 0), 0) * skinWeight.z + texelFetch(uMuscleTex, ivec2(int(skinIndex.w), 0), 0) * skinWeight.w;
             transformed += normal * (a.r * aMuscle.x + a.g * aMuscle.y + a.b * aMuscle.z) * uMuscleUnit; }
           #endif`);
-        };
+      };
+      for (const mat of [].concat(o.material)) {
+        mat.onBeforeCompile = patch;
         mat.customProgramCacheKey = () => 'animal-body-fx-5-groups';
         mat.needsUpdate = true;
       }
+      const depth = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking }), dist = new T.MeshDistanceMaterial();
+      for (const dm of [depth, dist]) { dm.onBeforeCompile = patch; dm.customProgramCacheKey = () => 'animal-shadow-fx-5'; }
+      o.customDepthMaterial = depth; o.customDistanceMaterial = dist;
       this.meshes.push({ data, tex, owner });
     });
   }
@@ -367,11 +377,102 @@ class AnimalBodyFX {
   }
 }
 
+// Skin belongs to one leg at most. Some models weight skin to two legs at once: the bear's belly sides to its front and
+// hind thigh and shin bones together (0.36 / 0.24 / 0.21 / 0.19), its crotch to both hind shins; when the legs swing
+// apart such skin is pulled between them (edges stretched up to 70x: the jagged flaps between the bear's legs).
+// Stray pieces: some models carry a few loose triangles far from the bone they are weighted to (the bear: one bound to
+// its nose lying under the floor between the hind paws, seen as a dark sliver on the ground). A piece of at most 8
+// points standing farther than 0.6 hip heights from all its bones is collapsed to a point (degenerate: not drawn).
+function hideStrays(T, scene, m) {
+  const v = new T.Vector3(), bp = new T.Vector3();
+  scene.traverse((o) => {
+    if (!o.isSkinnedMesh || !o.geometry.index) return;
+    const g = o.geometry, n = g.attributes.position.count, idx = g.index.array, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, bones = o.skeleton.bones;
+    const par = new Int32Array(n).map((_, i) => i), f = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    for (let t = 0; t < idx.length; t += 3) { const A = f(idx[t]), B = f(idx[t + 1]); par[B] = A; par[f(idx[t + 2])] = A; }
+    const comp = new Map(); for (let i = 0; i < n; i++) { const r = f(i); if (!comp.has(r)) comp.set(r, []); comp.get(r).push(i); }
+    let hidden = 0;
+    for (const vs of comp.values()) {
+      if (vs.length > 8) continue;
+      let far = true;
+      for (const i of vs) { o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld); for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > 0.05 && bones[si.getComponent(i, k)].getWorldPosition(bp).distanceTo(v) < 0.6 * m.hips) far = false; }
+      if (!far) continue;
+      const x = g.attributes.position.getX(vs[0]), y = g.attributes.position.getY(vs[0]), z = g.attributes.position.getZ(vs[0]);
+      for (const i of vs) { g.attributes.position.setXYZ(i, x, y, z); for (let k = 0; k < 4; k++) { si.setComponent(i, k, si.getComponent(vs[0], k)); sw.setComponent(i, k, sw.getComponent(vs[0], k)); } }
+      hidden++;
+    }
+    if (hidden) { g.attributes.position.needsUpdate = true; si.needsUpdate = true; sw.needsUpdate = true; }
+    if (globalThis.MOVY_DEBUG_SKIN) console.log('hideStrays', o.name, 'pieces', comp.size, 'hidden', hidden);
+  });
+}
+
+// Skin pulled by two legs (over 10% each) is body skin: all its leg weight moves to the body bone (pelvis or spine)
+// nearest it, and the next two rings of skin around it move 60% and 30% of theirs, so the legs' skin blends into the
+// body's instead of tearing at a seam. Done once on the first posed frame,
+// each changed point's rest position solved again so that, standing, it sits exactly where it was.
+const MIN_SHARE = 0.1, RINGS = [0.6, 0.3];
+function separateLimbs(T, scene, m) {
+  const legs = [m.front.L, m.front.R, m.hind.L, m.hind.R], limbOf = new Map();
+  legs.forEach((l, k) => { const b0 = l.bones.find(Boolean); if (b0) b0.traverse((x) => limbOf.set(x, k)); });
+  const torso = [m.pelvis, ...m.spine].filter(Boolean), tp = torso.map((b) => b.getWorldPosition(new T.Vector3())), v = new T.Vector3();
+  scene.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = g.attributes.position.count, bones = o.skeleton.bones, pos = g.attributes.position;
+    const tIdx = torso.map((b) => bones.indexOf(b)), limb = bones.map((b) => limbOf.get(b) ?? -1);
+    if (!tIdx.some((x) => x >= 0)) return;
+    // weld seams (one id per rest position) and gather each point's weights
+    const key = new Map(), id = new Int32Array(n); let ng = 0;
+    for (let i = 0; i < n; i++) { const k = `${Math.round(pos.getX(i) * 1e5)},${Math.round(pos.getY(i) * 1e5)},${Math.round(pos.getZ(i) * 1e5)}`; let gi = key.get(k); if (gi === undefined) { gi = ng++; key.set(k, gi); } id[i] = gi; }
+    const W = new Array(ng), first = new Int32Array(ng).fill(-1), world = new Array(ng);
+    for (let i = 0; i < n; i++) { const gi = id[i]; if (first[gi] >= 0) continue; first[gi] = i; const mp = new Map(); for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > 0) mp.set(si.getComponent(i, k), (mp.get(si.getComponent(i, k)) || 0) + w); } W[gi] = mp; o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld); world[gi] = v.clone(); }
+    const nearestTorso = (gi) => { let best = -1, bd = Infinity; tIdx.forEach((bi, k) => { if (bi < 0) return; const d = tp[k].distanceToSquared(world[gi]); if (d < bd) { bd = d; best = bi; } }); return best; };
+    const limbSums = (mp) => { const L = [0, 0, 0, 0]; for (const [b, w] of mp) if (limb[b] >= 0) L[limb[b]] += w; return L; };
+    const toTorso = (gi, share, keepLimb) => { // move `share` of the weight on legs other than keepLimb (all legs if keepLimb < 0) to the body
+      const mp = W[gi], tb = nearestTorso(gi); if (tb < 0) return false; let moved = 0;
+      for (const [b, w] of mp) if (limb[b] >= 0 && limb[b] !== keepLimb) { mp.set(b, w * (1 - share)); moved += w * share; }
+      if (moved < 1e-4) return false; mp.set(tb, (mp.get(tb) || 0) + moved); return true; };
+    const changed = new Uint8Array(ng), shared = new Uint8Array(ng);
+    // (body height only, above the knees: low down it is paw skin, and a stray paw point weighted to two legs pinned to the
+    // spine drew a long spike from the paw)
+    const low = 0.35 * m.hips;
+    for (let gi = 0; gi < ng; gi++) { const L = limbSums(W[gi]); if (world[gi].y > low && L.filter((x) => x > MIN_SHARE).length > 1) shared[gi] = 1; }
+    // rings around the shared skin, for a gradient back onto the legs
+    const nb = Array.from({ length: ng }, () => new Set()), idx = g.index ? g.index.array : null, tri = idx ? idx.length : n;
+    for (let t = 0; t < tri; t += 3) { const a = id[idx ? idx[t] : t], b = id[idx ? idx[t + 1] : t + 1], c = id[idx ? idx[t + 2] : t + 2]; nb[a].add(b).add(c); nb[b].add(a).add(c); nb[c].add(a).add(b); }
+    const dist = new Uint8Array(ng).fill(255); let front = []; for (let gi = 0; gi < ng; gi++) if (shared[gi]) { dist[gi] = 0; front.push(gi); }
+    for (let r = 1; r <= RINGS.length; r++) { const nx = []; for (const gi of front) for (const j of nb[gi]) if (dist[j] === 255) { dist[j] = r; nx.push(j); } front = nx; }
+    for (let gi = 0; gi < ng; gi++) { const f = dist[gi] === 0 ? 1 : dist[gi] <= RINGS.length && world[gi].y > low ? RINGS[dist[gi] - 1] : 0; if (f && toTorso(gi, f, -1)) changed[gi] = 1; }
+    const seam = shared;
+    let cnt = 0;
+    for (let i = 0; i < n; i++) {
+      const gi = id[i]; if (!changed[gi]) continue;
+      const top = [...W[gi]].filter((x) => x[1] > 1e-5).sort((x, y) => y[1] - x[1]).slice(0, 4), sum = top.reduce((a, x) => a + x[1], 0) || 1;
+      const b = [0, 1, 2, 3].map((k) => (top[k] ? top[k][0] : 0)), w = [0, 1, 2, 3].map((k) => (top[k] ? top[k][1] / sum : 0));
+      for (let k = 0; k < 4; k++) { sw.setComponent(i, k, w[k]); si.setComponent(i, k, b[k]); }
+      resolveRest(T, o, i, b, w, world[gi]); cnt++;
+    }
+    if (globalThis.MOVY_DEBUG_SKIN) console.log('separateLimbs', o.name, 'points', n, 'changed', cnt, 'seams', seam.reduce((a, x) => a + x, 0));
+    if (cnt) { sw.needsUpdate = true; si.needsUpdate = true; pos.needsUpdate = true; if (g.attributes.normal) g.attributes.normal.needsUpdate = true; }
+  });
+}
+
+// a skinned point's rest position (and normal) solved so that, with its new bones and weights and the skeleton as posed
+// now, it lands at `keep` (world): the blend of bone matrices (mesh space, as three.js skins), inverted
+function resolveRest(T, o, i, b, w, keep) {
+  const g = o.geometry, bones = o.skeleton.bones, M = new T.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), Bk = new T.Matrix4();
+  for (let k = 0; k < 4; k++) if (w[k] > 0) { Bk.multiplyMatrices(bones[b[k]].matrixWorld, o.skeleton.boneInverses[b[k]]); for (let e = 0; e < 16; e++) M.elements[e] += Bk.elements[e] * w[k]; }
+  const S = new T.Matrix4().multiplyMatrices(o.bindMatrixInverse, M).multiply(o.bindMatrix), Si = S.clone().invert();
+  const rest = keep.clone().applyMatrix4(new T.Matrix4().copy(o.matrixWorld).invert()).applyMatrix4(Si);
+  g.attributes.position.setXYZ(i, rest.x, rest.y, rest.z);
+  if (g.attributes.normal) { const nn = new T.Vector3().fromBufferAttribute(g.attributes.normal, i); nn.applyMatrix3(new T.Matrix3().setFromMatrix4(Si)).normalize(); g.attributes.normal.setXYZ(i, nn.x, nn.y, nn.z); }
+}
+
 // Belly skin that hangs from the legs: some models weight the underside of the torso, between the legs, to the leg
 // bones (the bear's belly ~40% to its right legs' thigh and shin bones, the cat's ~37% to its legs), so every stride
 // dragged the belly after a leg and it ballooned down toward the ground. Skin on the torso's centre strip, between
 // the front and hind leg roots, has its leg weights moved to the nearest spine or pelvis bone (fully on the centre
-// line, fading out by 60% of the way to the legs, so the legs' own skin is untouched); a real belly hangs from the
+// line and mid-body, fading out by 60% of the way to the legs and toward the leg roots, so the legs' own skin is
+// untouched); a real belly hangs from the
 // body and sways with it. Done once, on the first frame the rig has posed the animal standing: each changed point's
 // rest position is solved again so that, standing, it sits exactly where it was (only how it follows the bones
 // changes; moved without this, the bear's belly sank a quarter of its hip height).
@@ -390,8 +491,11 @@ function fixTorsoSkin(T, scene, m) {
     for (let i = 0; i < g.attributes.position.count; i++) {
       o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld);
       const d = v.clone().sub(H), t = (d.x * ax.x + d.z * ax.z) / L, side = Math.abs(d.x * lat.x + d.z * lat.z) / half;
-      if (t < 0.15 || t > 0.85 || side > 0.6) continue;
-      const f = Math.min(1, Math.max(0, (0.6 - side) / 0.3)); if (!f) continue;
+      if (t < 0.2 || t > 0.85 || side > 0.6) continue;
+      // (faded in along the body too, from the hind leg roots and toward the front ones: cut off sharply 15% of the way
+      // from the hips, the bear's inner thigh skin next to the cut stayed on the leg and tore into a hanging flap)
+      const sm = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+      const f = Math.min(1, Math.max(0, (0.6 - side) / 0.3)) * sm(0.2, 0.42, t) * sm(0.85, 0.68, t); if (!f) continue;
       const keep = v.clone(); // where it is now, standing (world)
       let moved = 0; const w = [0, 1, 2, 3].map((k) => sw.getComponent(i, k)), b = [0, 1, 2, 3].map((k) => si.getComponent(i, k));
       for (let k = 0; k < 4; k++) if (w[k] > 0 && limb.has(bones[b[k]])) { moved += w[k] * f; w[k] *= 1 - f; }
@@ -710,7 +814,7 @@ export class AnimalModel {
       // (and clears it by at least 5% of the hip height mid-swing: the wolf's and bear's hind paws skimmed 1-1.5 cm over it)
       const lt = (1 - w) * Math.max(0, 0.05 * this.hips - lo + this.swingLift[li]); this.swingLift[li] += (lt - this.swingLift[li]) * Math.min(1, dt / 0.1);
     }
-    if (this.torsoFix) { this.torsoFix = false; this.group.updateMatrixWorld(true); fixTorsoSkin(this.T, this.group, this); }
+    if (this.torsoFix) { this.torsoFix = false; this.group.updateMatrixWorld(true); hideStrays(this.T, this.group, this); if (this.cfg.style?.skinSeparate && !globalThis.MOVY_NO_LIMBSEP) separateLimbs(this.T, this.group, this); if (!globalThis.MOVY_NO_TORSOFIX) fixTorsoSkin(this.T, this.group, this); }
   }
   // Tail follow-through: every tail bone's rotation (world, from rest) chases its animated target on an underdamped
   // spring, stiff at the root and loose at the tip, so the tail lags turns, whips and settles; the body's acceleration

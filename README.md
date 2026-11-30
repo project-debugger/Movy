@@ -199,6 +199,31 @@ current pose + joint velocities ──────────────┘   
   0.52, wolf 0.41, bear 0.35 (before: 0.75, 0.54, 0.45, 0.37). The fox's shoulder blades also move with its front
   legs now (60% of the dog's swing); they were left out of its rig map.
 
+- **Skin and shadows** (all animals):
+  - Shadows: the body is drawn with dual-quaternion skinning and its muscles, but the shadow was drawn with three.js's
+    default depth material: linear skinning, no muscles, so the shadow showed a stretched, pinched body the animal
+    itself did not have. The shadow (depth and distance materials) now runs the same shader patch.
+  - Level bodies: the recorded dog carries its body rolled ~4 degrees to one side on average (standing and walking),
+    so every animal on motion matching looked crooked from behind. The slow average roll of the hips and of the
+    shoulders, each measured as the rig frames the body (the left-right line made square to the spine), is taken
+    out (over ~1 s moving, ~0.1 s standing); the roll that comes and goes with each step stays. Standing tilt 3-4 ->
+    within ~1.5 degrees, walking 4 -> within ~1.5.
+  - Skin weighted to two legs at once (`style.skinSeparate`, the cat and the bear): the models weight some belly and
+    crotch skin to two legs together (the cat's to both lower legs, the bear's to its front and hind legs, up to four
+    leg bones on one point), so it was pulled between them and tore into flaps. Such skin, above the knees, is moved
+    onto the nearest body bone, two rings around it 60% and 30%, each point's rest position solved again so the
+    standing shape is unchanged. The cat's worst stretch 50x -> 11x (its 99th percentile 12.6x -> 4.5x); the bear's
+    flap between the hind legs is gone. (Measured per skin edge, against standing; on the dog, wolf and fox it made
+    things worse, so they keep their own weights.)
+  - The belly re-weighting fades in from the leg roots (cut off sharply 15% of the way from the hips, the bear's
+    inner thigh tore into a jagged flap next to the cut).
+  - Stray pieces: a loose triangle in the bear model, weighted to its nose but lying under the floor between the hind
+    paws (a dark sliver on the ground), is collapsed: pieces of at most 8 points farther than 0.6 hip heights from all
+    their bones are not drawn.
+  - The bear carries its head 18 degrees lower than the dog (`headLift: -18`), at or below its shoulder hump.
+  - What is left is the models' own skinning: per skin edge, stretched past 1.5x walking and running, the dog and
+    wolf 2.4%, the fox 4-11%, the bear 7%, the rabbit 8%, the cat 8%. Better-skinned models of those animals would
+    take it further.
 - **Real recorded dog motion (motion matching)** (dog, wolf, fox, cat, bear): moving and turning now play back the real
   dog motion capture the network learned from, the way the human plays back real human motion. Ten times a second the
   matcher (`runtime/web/dogmatch.js`) looks through 26.5 minutes of recorded standing, walking, trotting, cantering,

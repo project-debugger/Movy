@@ -498,6 +498,24 @@ export class NeuralAnimal {
       if (d > 1e-6) { out[j * 3] = out[p * 3] + ax / d * L; out[j * 3 + 1] = out[p * 3 + 1] + ay / d * L; out[j * 3 + 2] = out[p * 3 + 2] + az / d * L; }
     }
     for (let i = 0; i < P * 3; i++) mm.outV[i] = (out[i] - mm.out[i]) / dt;
+    // level on average: the recorded dog carries its body rolled ~4 degrees to one side on the whole (standing and
+    // walking; the network, trained on both mirror images, stands level), which read as a crooked animal. The slow
+    // average roll of the hips and shoulders (over ~1 s moving, ~0.1 s standing, as the recorded dog shifts its weight) is
+    // taken out, about the ground under the body; the roll that comes and goes with each step stays.
+    // (hips and shoulders apart, blended along the body: the recordings roll them by different amounts)
+    // (each measured as the rig frames the body: the left-right line made square to the spine, Hips -> Spine1 for the
+    // hips, Spine1 -> Neck for the shoulders; a sideways curve of the back otherwise left the pelvis rolled 3-5 degrees)
+    { const ix = this.ix, k = 1 - Math.exp(-dt / lerp(0.8, 0.12, this.stillW ?? 0)), J = (j) => [out[j * 3], out[j * 3 + 1], out[j * 3 + 2]];
+      const rl = (l, r, a, b) => { const L = J(l), R = J(r), A = J(a), B = J(b), f = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], fl = Math.hypot(...f) || 1;
+        const s = [L[0] - R[0], L[1] - R[1], L[2] - R[2]], d = (s[0] * f[0] + s[1] * f[1] + s[2] * f[2]) / (fl * fl), q = [s[0] - f[0] * d, s[1] - f[1] * d, s[2] - f[2] * d];
+        return Math.atan2(q[1], Math.hypot(q[0], q[2]) * Math.sign(q[0] || 1)); };
+      const rH = rl(ix.LeftUpLeg, ix.RightUpLeg, ix.Hips, ix.Spine1), rF = rl(ix.LeftShoulder, ix.RightShoulder, ix.Spine1, ix.Neck);
+      mm.rollH = (mm.rollH ?? rH) + (rH - (mm.rollH ?? rH)) * k; mm.rollF = (mm.rollF ?? rF) + (rF - (mm.rollF ?? rF)) * k;
+      const zH = 0.5 * (out[ix.LeftUpLeg * 3 + 2] + out[ix.RightUpLeg * 3 + 2]), zF = 0.5 * (out[ix.LeftArm * 3 + 2] + out[ix.RightArm * 3 + 2]), dz = zF - zH || 1;
+      for (let j = 0; j < P; j++) {
+        const u = clamp((out[j * 3 + 2] - zH) / dz, 0, 1), a = -lerp(mm.rollH, mm.rollF, u), cr = Math.cos(a), sr = Math.sin(a), x = out[j * 3], y = out[j * 3 + 1];
+        out[j * 3] = cr * x - sr * y; out[j * 3 + 1] = sr * x + cr * y;
+      } }
     mm.out = out;
     // joint velocities as the network has them (world motion in the new body frame), for the network's hand-over
     const pw = this.toWorldPoseRaw(oldPose, oldPos, oldYaw), nw = this.toWorldPoseRaw(out, this.pos, this.yaw), c1 = Math.cos(this.yaw), s1 = Math.sin(this.yaw), vel = new Float32Array(P * 3);
