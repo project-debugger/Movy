@@ -60,7 +60,7 @@ export const ANIMAL_MODELS = {
     },
   },
   fox: {
-    name: 'Fox', file: 'fox.glb', hips: 0.36, muscleType: 'canid', style: { cadence: 1.08, scapula: 0.6, track: 0.45, stepTurn: 1.5, tail: { hz: [5, 2], damping: 0.45 } },
+    name: 'Fox', file: 'fox.glb', hips: 0.36, muscleType: 'canid', style: { cadence: 1.02, scapula: 0.6, track: 0.45, stepTurn: 1.5, tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Fox', author: 'alexanders823', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/4e37c303f8a241aaa2511bd9f3019273' },
     rig: {
       root: 'Fox__01', pelvis: 'Fox_ Pelvis_02', spine: ['Fox_ Spine_011', 'Fox_ Spine1_012'],
@@ -74,7 +74,7 @@ export const ANIMAL_MODELS = {
     },
   },
   cat: {
-    name: 'Cat', file: 'cat.glb', hips: 0.25, muscleType: 'felid', style: { cadence: 1.1, track: 0.65, stepTurn: 0.5 },
+    name: 'Cat', file: 'cat.glb', hips: 0.25, muscleType: 'felid', style: { cadence: 0.91, track: 0.65, stepTurn: 0.5 },
     credit: { title: 'Cat - Walking', author: 'pamoan10', license: 'CC BY-NC 4.0', url: 'https://sketchfab.com/3d-models/827aa2c7951747599629700703050673' },
     rig: {
       root: 'CATRigHub001_01', pelvis: 'CATRigHub001_01', spine: ['CATRigSpine1_010', 'CATRigSpine7_011', 'CATRigSpine8_012', 'CATRigSpine4_013', 'CATRigSpine5_014', 'CATRigHub002_015'],

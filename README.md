@@ -213,6 +213,15 @@ current pose + joint velocities ──────────────┘   
   - Retraining with turning samples drawn more often (`train_mann.py --turn-weight`, 1 and 3, with and without input
     noise and a planted-paw loss) did not help: every version slid more (dog 0.81-1.16 against 0.45) or, running on its
     own output, stopped stepping in some circles. The shipped network is unchanged.
+- **Step rates from the biomechanics literature**: across 16 species from mice to horses, stride frequency at equivalent
+  speeds scales with about body mass^-0.15 (Heglund & Taylor 1988, J. Exp. Biol. 138:301). Taking the dog (~10 kg) as
+  the reference, Movy's trotting step rates matched that for the wolf (~40 kg: 1.62 Hz, predicted 1.76) and bear
+  (~250 kg: 1.29, predicted 1.34), but the cat (~4 kg) stepped 3.02 Hz against 2.49 and the fox (~6 kg) 2.47 against
+  2.34. Their cadence is now set from it (cat 1.1 -> 0.91, fox 1.08 -> 1.02). Cat: paw slide 0.62 -> 0.48, jerk
+  3650 -> 2560; fox: slide 0.39 -> 0.32. The wolf and bear keep theirs: faster steps for the wolf (+4-8%) froze its
+  hind legs in reversals 9.5% -> 21-24% of the time. The walking footfall pattern is the dog data's for every species,
+  which matches the literature for these animals (moderate and large mammals walk with ~25% footfall phase and a duty
+  factor around 0.6-0.7; Usherwood & Self Davies 2017, eLife 6:e29495).
 - **Muscle groups** (as anatomy has them): each leg segment's muscles are split into the group in front of the bone
   and the group behind it, firing at different moments, so muscles roll from back to front with every stride.
   - In front: the flexors and protractors that swing the leg forward (brachiocephalicus over the shoulder, biceps,
