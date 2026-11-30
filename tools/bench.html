@@ -21,6 +21,7 @@ const rt = q.get('rt') || '../runtime/web', modelUrl = q.get('model') || '../mod
 const hz = +(q.get('hz') || 60), seconds = +(q.get('t') || 40);
 if (q.get('maxlag')) globalThis.MOVY_MAXLAG = +q.get('maxlag');
 if (q.get('nostill')) globalThis.MOVY_NO_STILL = true;
+for (const f of (q.get('flags') || '').split(',').filter(Boolean)) globalThis[f] = true;
 const fetchBuffer = async (p) => { const r = await fetch(p.startsWith('..') || p.startsWith('/') ? p : '../' + p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.arrayBuffer(); };
 const { readAnimalNet } = await import(`${rt}/gguf.js`);
 const { DogNet, NeuralAnimal } = await import(`${rt}/animalnet.js`);
@@ -92,7 +93,7 @@ try {
       if (prev && prev2) {
         let sa = 0; const A = cur.map((p, i) => p.clone().sub(prev[i]).multiplyScalar(2 / (dt * (dt + prev.dt))).sub(prev[i].clone().sub(prev2[i]).multiplyScalar(2 / (prev.dt * (dt + prev.dt)))));
         A.forEach((v) => { sa += v.length(); }); accs.push(sa / A.length);
-        if (prevA) { let mx = 0, mi = -1, sj = 0; A.forEach((v, i) => { const j = v.distanceTo(prevA[i]) / dt; sj += j; const g = grp[bones[i].uuid] || 'other'; gj[g] = (gj[g] || 0) + j; gn[g] = (gn[g] || 0) + 1; if (j > mx) { mx = j; mi = i; } }); jolts.push(mx); jerks.push(sj / A.length); if (q.get('debug')) events.push([+t.toFixed(3), +mx.toFixed(0), bones[mi].name, +dt.toFixed(4), a.acc !== undefined ? +(a.acc).toFixed(4) : 0]); }
+        if (prevA) { let mx = 0, mi = -1, sj = 0; A.forEach((v, i) => { const j = v.distanceTo(prevA[i]) / dt; sj += j; const g = grp[bones[i].uuid] || 'other'; gj[g] = (gj[g] || 0) + j; gn[g] = (gn[g] || 0) + 1; if (j > mx) { mx = j; mi = i; } }); jolts.push(mx); jerks.push(sj / A.length); if (q.get('debug')) events.push([+t.toFixed(3), +mx.toFixed(0), bones[mi].name, +dt.toFixed(4), a.acc !== undefined ? +(a.acc).toFixed(4) : 0, (a.locks || []).map((L) => (L.re ? 'S' + L.re.u.toFixed(2) : L.rel ? 'R' : L.on ? 'P' + L.w.toFixed(2) : '-')).join(' '), a.mm ? +(a.clock - a.mm.lastSwitch).toFixed(3) : null, (a.pawC || []).map((c) => +c.toFixed(2)).join(' ')]); }
         prevA = A;
       }
       prev2 = prev; cur.dt = dt; prev = cur;
