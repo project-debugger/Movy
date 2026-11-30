@@ -488,7 +488,8 @@ export class NeuralAnimal {
     // on an arc and lands where the network's paw is (~0.2 s), never both of a pair at once
     const yr = this.plantYaw === undefined ? 0 : Math.abs(Math.atan2(Math.sin(this.yaw - this.plantYaw), Math.cos(this.yaw - this.plantYaw))) / Math.max(dt, 1e-4);
     this.plantYaw = this.yaw;
-    const stepLag = (this.style.stepLag ?? 0.06) * this.scale, lift = 0.05 * this.scale, dur = 0.2;
+    const stepLag = (this.style.stepLag ?? 0.06) * this.scale, lift = 0.07 * this.scale, dur = 0.2, dragLag = 0.75 * maxLag;
+    const swingClear = (this.style.swingClear ?? 0.07) * this.scale, pawR = this.model ? this.model.pawR : 0.012 * this.scale;
     if (this.pawC === this.contacts) this.pawC = this.contacts.slice();
     // track width (style.track): trotting and galloping, each paw moves toward (or away from) the body's midline, the
     // leg re-solved below; walking keeps the network's own width
@@ -503,6 +504,7 @@ export class NeuralAnimal {
     chains.forEach((names, k) => {
       const [u, kn, an, pw] = names.map((n) => this.ix[n]), L = this.locks[k], p = G(pw);
       let c = this.pawC[k], up = 0;
+      const A = G(u), Kp = G(kn), An0 = G(an), l1 = len(sub(Kp, A)), l2 = len(sub(An0, Kp)), reach = (l1 + l2) * 0.995;
       if (L.re) {
         // stepping: from where it stood to the network's paw, on an arc; the rig sees it lifted
         L.re.u = Math.min(1, L.re.u + dt / dur); const e = L.re.u * L.re.u * (3 - 2 * L.re.u);
@@ -510,7 +512,8 @@ export class NeuralAnimal {
         c = Math.min(c, 1 - Math.sin(Math.PI * L.re.u)); this.pawC[k] = c;
         if (L.re.u >= 1) { L.re = null; L.p = p.slice(); L.since = 0; }
       } else {
-        if (!L.on && c > 0.5) { L.on = true; L.p = p.slice(); L.since = 0; }
+        if (L.rel) { L.relT = (L.relT || 0) + dt; if (c < 0.35 || L.relT > 0.3) { L.rel = false; L.relT = 0; } else { c = Math.min(c, 0.3); this.pawC[k] = c; } }
+        if (!L.on && !L.rel && c > 0.5) { L.on = true; L.p = p.slice(); L.since = 0; }
         else if (L.on && c < 0.35) { L.on = false; L.off = sub(L.p, p); }
         if (L.on) {
           L.since = (L.since || 0) + dt;
@@ -520,20 +523,34 @@ export class NeuralAnimal {
           const stuck = (L.since > 0.5 && d > stepLag) || d > 2.5 * stepLag;
           // (style.stepTurn: species whose network legs can stall in a turn - the dog's own turning steps are the data's)
           if (stuck && this.style.stepTurn !== undefined && yr > this.style.stepTurn && !mate.re && (mate.on || this.pawC[k ^ 1] > 0.5)) L.re = { u: 0, from: L.p.slice() };
+          // a planted paw the body has moved away from is lifted and placed, not dragged over the ground (dragged paws
+          // were 40-70% of the paw slide in turns), and so is one the straightened leg can no longer reach (it was pulled
+          // along); only if its mate is not stepping too, else it slides as before
+          else if (d > dragLag || len(sub(add(An0, sub(L.p, p)), A)) > reach) {
+            // late in the stance (the network about to lift it) the paw just lifts off early and follows the network's
+            // own swing; earlier, it takes a quick step - a quick step for each, it added a step to most of the network's
+            if (c < 0.8 || mate.re) { L.on = false; L.rel = true; L.off = sub(L.p, p); }
+            else L.re = { u: 0, from: L.p.slice() };
+          }
           else { if (d > maxLag) { const f = 1 - maxLag / d; L.p[0] += dx * f; L.p[2] += dz * f; } L.p[1] = p[1]; }
         }
         else L.p = add(p, L.off);
       }
+      // swing clearance: a paw swinging forward (moving fast over the ground, not planted) clears it by swingClear, so it
+      // lifts and is placed rather than skimming the floor (the network's swings can stay within 1-4 cm of the ground)
+      const vh = L.pp ? Math.hypot(p[0] - L.pp[0], p[2] - L.pp[2]) / Math.max(dt, 1e-4) / this.scale : 0; L.pp = p.slice();
+      const sw = !L.on && !L.re ? Math.max(L.rel ? 0.5 : 0, clamp((vh - 0.4) / 0.8, 0, 1)) : 0, clr = Math.max(0, swingClear * sw * sw * (3 - 2 * sw) - (p[1] - pawR));
+      L.up = (L.up || 0) + (clr - (L.up || 0)) * Math.min(1, dt / 0.035);
+      if (!L.re && L.up > 1e-4) up = L.up;
       const goal = L.on || L.re ? 1 : 0; L.w += (goal - L.w) * (1 - Math.exp(-dt / (L.on ? 0.02 : 0.07)));
-      if (L.w < 1e-3 || !L.p) return;
-      const A = G(u), Kp = G(kn), An0 = G(an), l1 = len(sub(Kp, A)), l2 = len(sub(An0, Kp)), reach = (l1 + l2) * 0.995;
+      if ((L.w < 1e-3 && !up) || !L.p) return;
       let delta = mul(sub(L.p, p), L.w);
       // keep the wrist/ankle within reach of the shoulder/hip: shorten the correction (and let the plant slide) if needed
       if (len(sub(add(An0, delta), A)) > reach) {
         let lo = 0, hi = 1; for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if (len(sub(add(An0, mul(delta, m)), A)) > reach) hi = m; else lo = m; }
         delta = mul(delta, lo); if (L.on && L.w > 0.5) { L.p[0] = p[0] + delta[0] / L.w; L.p[2] = p[2] + delta[2] / L.w; }
       }
-      if (up) delta[1] += up * L.w;
+      if (up) delta[1] += L.re ? up * L.w : up;
       const An = add(An0, delta);
       Set3(pw, add(p, delta)); Set3(an, An);
       // re-solve the knee/elbow: keep segment lengths, bend toward where it was
