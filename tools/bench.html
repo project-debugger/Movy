@@ -31,7 +31,10 @@ try {
   const net = new DogNet(meta, buffer);
   const scene = new THREE.Scene();
   const model = await loadAnimalModel(THREE, key, fetchBuffer);
-  const a = new NeuralAnimal(THREE, scene, key, net, model);
+  // &mm=1: moving and turning by motion matching on the real dog recordings (models/Movy-Dog-Moves.gguf)
+  let moves = null;
+  if (q.get('mm')) { const { DogMotionDB } = await import(`${rt}/dogmatch.js`); const { readMovyStyle } = await import(`${rt}/motionmatch.js`); moves = new DogMotionDB(await readMovyStyle(await fetchBuffer('../models/Movy-Dog-Moves.gguf'))); }
+  const a = new NeuralAnimal(THREE, scene, key, net, model, { moves });
   a.teleport(0, 0, 0);
   // time split: network forward, rig (model.apply), muscle/breathing texture (model.body.update)
   const split = { net: 0, rig: 0, fx: 0 }, wrap = (obj, fn, k) => { if (!obj || !obj[fn]) return; const f = obj[fn].bind(obj); obj[fn] = (...args) => { const t0 = performance.now(); const r = f(...args); split[k] += performance.now() - t0; return r; }; };

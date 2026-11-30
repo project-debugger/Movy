@@ -4,7 +4,8 @@ There are two models, under two different licences, because they are trained on 
 human's motion database.
 
 ---------------------------------------------------------------------------------------------------
-models/Movy-Animals.gguf (animals): Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)
+models/Movy-Animals.gguf (animals) and models/Movy-Dog-Moves.gguf (the animals' motion database, an adapted copy of
+the dog motion capture's locomotion): Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)
 
     https://creativecommons.org/licenses/by-nc/4.0/
     Full legal text: https://creativecommons.org/licenses/by-nc/4.0/legalcode

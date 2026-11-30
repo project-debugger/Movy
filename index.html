@@ -66,6 +66,7 @@ import { DogNet, NeuralAnimal } from './runtime/web/animalnet.js';
 import { NeuralHuman } from './runtime/web/humannet.js';
 import { loadHumanModel } from './runtime/web/humanmesh.js';
 import { MotionDB, readMovyMoves, readMovyStyle } from './runtime/web/motionmatch.js';
+import { DogMotionDB } from './runtime/web/dogmatch.js';
 import { ANIMAL_MODELS, loadAnimalModel } from './runtime/web/animalmesh.js';
 import { MovySound } from './runtime/web/sound.js';
 
@@ -159,7 +160,7 @@ function command() {
 // ---- networks (one per kind of body, shared by every character of that kind) + characters
 const { meta, buffer } = readMovyNet(await fetchBuffer('models/Movy-Animals.gguf'));
 const net = new DogNet(meta, buffer);
-let humanNet = null, humanMoves = null;
+let humanNet = null, humanMoves = null, dogMoves = null;
 const loadHumanNet = async () => { if (!humanNet) { const h = readMovyNet(await fetchBuffer('models/Movy-Humans.gguf')); humanNet = new DogNet(h.meta, h.buffer); } return humanNet; };
 const sel = $('#species'), styleSel = $('#style'), styleIdx = new Map([['', 0]]); // (styles: see below)
 sel.add(new Option('Human', 'human'));
@@ -185,7 +186,12 @@ async function setAnimal(key) {
   else {
     let model = null;
     try { model = await loadAnimalModel(THREE, key, fetchBuffer); } catch (e) { $('#err').textContent = `model: ${e.message} (showing a simple body)`; }
-    next = new NeuralAnimal(THREE, scene, key, net, model);
+    // real recorded dog motion for moving and turning (motion matching), unless ?animals=net asks for the network's own
+    let moves = null;
+    if (new URLSearchParams(location.search).get('animals') !== 'net') {
+      try { dogMoves ||= new DogMotionDB(await readMovyStyle(await fetchBuffer('models/Movy-Dog-Moves.gguf'))); moves = dogMoves; } catch (e) { $('#err').textContent = `dog moves: ${e.message} (using the network)`; }
+    }
+    next = new NeuralAnimal(THREE, scene, key, net, model, { moves });
   }
   animal?.dispose();
   animal = next; animal.teleport(xz[0], xz[1], yaw);
