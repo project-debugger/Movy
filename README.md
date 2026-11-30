@@ -441,7 +441,21 @@ current pose + joint velocities ──────────────┘   
   palm had left the fingers poking into the jeans) and elbow to wrist (the forearm brushing the hip). The shadow uses
   the same shader (it knew neither the muscles nor the dents). The arms are still turned out of the body's capsules
   first, as before; the dents take the last few centimetres.
-- **Sound** (`runtime/web/sound.js`, Web Audio): real recordings (`assets/sounds/`, CC0 from OpenGameArt, credited in
+- **Day and night, shadows and light** (`runtime/web/environment.js`): a sky dome with the sun (a disc and its glow,
+  redder low down), the moon opposite it and twinkling stars at night, running through a whole day in 20 seconds
+  (button or N holds the time of day; `?daynight=off&phase=0.25` holds noon). One shadow-casting light is the sun by day
+  and the moon by night, swapped at the horizon while both are faint, so shadows are real-time all round the clock: long
+  and warm at dusk, faint and blue by moonlight. Sky, fog, fill light and exposure follow the sun's height.
+  - Shadows: soft-edged (PCF soft) maps kept tight around the character, snapped to whole texels so they do not shimmer
+    as it moves; up to 4096 texels over 8 m on Ultra.
+  - "Phone-friendly ray tracing": real ray tracing is out of reach of a phone's GPU, so the screen-space stand-in games
+    ship: ground-truth ambient occlusion (three.js's GTAO), the soft contact shadow where things meet (paws on the floor,
+    an arm by the body, under a belly), denoised.
+  - Quality (button or Q; `?quality=`): Low (hard 1024 shadows, no occlusion), Medium (phones: soft 2048 shadows,
+    occlusion with 8 samples, up to 1.5x pixels), High (desktops), Ultra (4096 shadows, 16 samples). Auto starts from
+    the device and steps down a level when the frame rate stays under ~40 fps.
+- **Sound** (`runtime/web/sound.js`, Web Audio): birds by day (a recorded ambience, and now and then a single call off
+  to one side) and crickets by night, crossfading with the light at dusk and dawn; real recordings (`assets/sounds/`, CC0 from OpenGameArt, credited in
   NOTICE; AAC with an Ogg Vorbis fallback): on every foot's landing one of five hard-soled steps on stone, never the
   same twice in a row, varied in pitch and level (higher running, softer and duller crouched, low and padded for
   paws); two wind loops layered out of step with their levels wandering, and a recorded gust every 6-14 s. `M` or the

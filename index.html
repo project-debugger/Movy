@@ -50,6 +50,8 @@
   <span class="chip" id="speed">0.0 m/s</span>
   <span class="chip" id="cost">net+rig - ms</span>
   <button type="button" class="chip" id="mute" aria-pressed="false" aria-label="Sound on or off">Sound on</button>
+  <button type="button" class="chip" id="quality" aria-label="Graphics quality" title="Graphics: Auto picks by device and steps down if the frame rate drops (key Q)">Graphics: Auto</button>
+  <button type="button" class="chip" id="daynight" aria-pressed="false" aria-label="Day and night cycle" title="The 20-second day and night cycle: run or hold the time of day (key N)">Day/night: on</button>
   <span class="chip" id="err"></span>
 </div>
 <div id="joy" aria-label="Move"><div id="knob"></div></div>
@@ -57,7 +59,7 @@
 <div id="credit"></div>
 <div id="keys"><span><b>WASD</b>move</span><span class="a"><b>Shift</b>gallop</span><span class="h"><b>Shift</b>jog</span><span class="h"><b>R</b>sprint</span><span class="a"><b>Z</b>walk</span>
   <span class="a"><b>Space</b>leap</span><span class="a"><b>E</b>lie down</span><span class="a"><b>L</b>rear up</span><span class="h"><b>Space</b>jump</span><span class="h"><b>X</b>crouch (hold)</span><span class="h"><b>V</b>first person</span><span class="h"><b>C</b>strafe (face the camera)</span>
-  <span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span></div>
+  <span><b>Drag</b>camera</span><span><b>Wheel</b>zoom</span><span><b>Q</b>graphics</span><span><b>N</b>day / night</span></div>
 <script type="importmap">{ "imports": { "three": "./runtime/web/vendor/three/three.module.min.js", "three/addons/": "./runtime/web/vendor/three/addons/" } }</script>
 <script type="module">
 import * as THREE from 'three';
@@ -69,6 +71,7 @@ import { MotionDB, readMovyMoves, readMovyStyle } from './runtime/web/motionmatc
 import { DogMotionDB } from './runtime/web/dogmatch.js';
 import { ANIMAL_MODELS, loadAnimalModel } from './runtime/web/animalmesh.js';
 import { MovySound } from './runtime/web/sound.js';
+import { MovyEnvironment, QUALITY_LEVELS } from './runtime/web/environment.js';
 
 const $ = (s) => document.querySelector(s);
 const fetchBuffer = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r.arrayBuffer(); };
@@ -77,16 +80,17 @@ const fetchBuffer = async (p) => { const r = await fetch(p); if (!r.ok) throw ne
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true; renderer.toneMapping = THREE.ACESFilmicToneMapping; document.body.prepend(renderer.domElement);
-const scene = new THREE.Scene(); scene.background = new THREE.Color('#dde4ec'); scene.fog = new THREE.Fog('#dde4ec', 25, 70);
+const scene = new THREE.Scene(); scene.fog = new THREE.Fog('#dde4ec', 25, 70);
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 200);
-scene.add(new THREE.HemisphereLight('#f4f7fb', '#7c705f', 1.6));
-const sun = new THREE.DirectionalLight('#fff4e5', 2.4); sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.02; Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 40 });
-scene.add(sun, sun.target);
+// sky, sun and moon, the 20 s day / night cycle, real-time shadows and ambient occlusion (runtime/web/environment.js);
+// ?quality=low|medium|high|ultra, ?daynight=off
+const qs = new URLSearchParams(location.search);
+const env = new MovyEnvironment(THREE, { renderer, scene, camera, quality: QUALITY_LEVELS.includes(qs.get('quality')) ? qs.get('quality') : 'auto', startPhase: +(qs.get('phase') ?? 0.3) });
+if (qs.get('daynight') === 'off') env.paused = true;
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#b9b2a4', roughness: 0.95 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 const grid = new THREE.GridHelper(400, 400, '#8e877b', '#a39c8f'); grid.position.y = 0.002; scene.add(grid);
-addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+addEventListener('resize', () => { env.resize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
 // ---- input: keyboard, mouse / touch camera, on-screen joystick on touch screens
 const keys = new Set(), cam = { yaw: Math.PI * 0.85, pitch: 0.32, dist: 1, fp: false, fpPitch: 0.15 }, joy = [0, 0]; let pending = null;
@@ -95,6 +99,8 @@ addEventListener('keydown', (e) => {
   pending = { Space: 'jump', KeyE: 'sit', KeyL: 'block' }[e.code] || pending;
   if (e.code === 'KeyV' && animal?.isHuman) setFP(!cam.fp);
   if (e.code === 'KeyM') toggleMute();
+  if (e.code === 'KeyQ') cycleQuality();
+  if (e.code === 'KeyN') toggleDayNight();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -246,6 +252,14 @@ const sound = new MovySound(); sound.load(fetchBuffer);
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, () => sound.start(), { passive: true });
 function toggleMute() { sound.setMuted(!sound.muted); const b = $('#mute'); b.textContent = sound.muted ? 'Sound off' : 'Sound on'; b.setAttribute('aria-pressed', String(sound.muted)); }
 $('#mute').addEventListener('click', (e) => { e.stopPropagation(); sound.start(); toggleMute(); });
+// graphics quality (Auto, Low, Medium, High, Ultra) and the day / night cycle (running or held)
+const QNAMES = ['auto', ...QUALITY_LEVELS];
+function showQuality() { const q = env.auto ? `Auto (${env.level})` : env.level[0].toUpperCase() + env.level.slice(1); $('#quality').textContent = `Graphics: ${q}`; }
+function cycleQuality() { const cur = env.auto ? 'auto' : env.level; env.setQuality(QNAMES[(QNAMES.indexOf(cur) + 1) % QNAMES.length]); showQuality(); }
+function toggleDayNight() { env.paused = !env.paused; const b = $('#daynight'); b.textContent = `Day/night: ${env.paused ? 'held' : 'on'}`; b.setAttribute('aria-pressed', String(env.paused)); }
+$('#quality').addEventListener('click', (e) => { e.stopPropagation(); cycleQuality(); });
+$('#daynight').addEventListener('click', (e) => { e.stopPropagation(); toggleDayNight(); });
+showQuality(); if (env.paused) { $('#daynight').textContent = 'Day/night: held'; $('#daynight').setAttribute('aria-pressed', 'true'); }
 // the camera eases toward where it is dragged (orbit ~0.08 s, first person ~0.03 s: aiming stays quick) and its look
 // height follows the body (lower crouched, a soft lift on a jump), so nothing about it snaps
 const camS = { yaw: null, pitch: null, dist: null, fpPitch: null, h: null };
@@ -283,15 +297,15 @@ renderer.setAnimationLoop((now) => {
       camera.position.set(x + Math.sin(camS.yaw) * Math.cos(camS.pitch) * d, h + Math.sin(camS.pitch) * d, z + Math.cos(camS.yaw) * Math.cos(camS.pitch) * d);
       camera.lookAt(x, h, z);
     }
-    sun.position.set(x + 6, 10, z + 4); sun.target.position.set(x, 0, z);
+    env.update(dt, x, z); if (env.auto && env.lastLevel !== env.level) { env.lastLevel = env.level; showQuality(); }
     { const c = animal.isHuman ? [Math.max(animal.contacts[0], animal.contacts[1]), Math.max(animal.contacts[2], animal.contacts[3])] : (animal.pawS || []);
       const g = animal.gait, sp = animal.speed;
-      sound.update(dt, { contacts: c, speed: sp, run: Math.min(1, Math.max(0, (sp - 2) / 2)), crouch: g === 'crouch' ? 1 : 0, soft: !animal.isHuman }); }
+      sound.update(dt, { contacts: c, speed: sp, run: Math.min(1, Math.max(0, (sp - 2) / 2)), crouch: g === 'crouch' ? 1 : 0, soft: !animal.isHuman, daylight: env.daylight }); }
     $('#speed').textContent = `${animal.speed.toFixed(1)} m/s`; $('#cost').textContent = `net+rig ${cost.toFixed(2)} ms`;
   }
-  renderer.render(scene, camera);
+  env.render();
 });
-window.MOVY = { sound, get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, setStyle, cam, camera };
+window.MOVY = { env, sound, get animal() { return animal; }, get human() { return animal?.isHuman ? animal : null; }, net, keys, setAnimal, setStyle, cam, camera };
 </script>
 </body>
 </html>
