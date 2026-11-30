@@ -199,10 +199,20 @@ current pose + joint velocities ──────────────┘   
 
 - **Turning on the spot** (all animals): the network often keeps a paw marked as planted while the body swings round over
   it. Starting a turn from a stand, the front legs stood frozen 18-28% of the time (dog 25%, bear 28%) while the body
-  pivoted on them, then slid. A planted paw that falls 6 cm behind the network's while the body turns now takes a
-  quick step: it lifts on an arc and lands where the network's paw is, in about 0.2 s, never both of a pair at once.
-  Frozen legs in standing turns, tight turns and reversals: 0% for every species. Planted paws also slide less (dog
-  0.52 -> 0.37, fox 0.59 -> 0.30, cat 0.89 -> 0.58, bear 0.35 -> 0.23).
+  pivoted on them, then slid. A planted paw that is stuck while the body turns now takes a quick step: it lifts on an
+  arc and lands where the network's paw is, in about 0.2 s, never both of a pair at once. Stuck means held over 0.5 s
+  more than 6 cm (of a dog's size) behind the network's paw, or 15 cm behind at any time, while the body turns faster
+  than the species' `style.stepTurn` (dog and fox 1.5 rad/s, cat 0.5, wolf 0.3, bear 0.25).
+  - A first version stepped any paw 6 cm behind, and so fired almost every stride: walking a circle the dog took 50 added
+    steps on top of its own 55, overriding the gait the data has. Now the dog and fox circle on their own steps only
+    (dog 1 added in 55, fox 0 in 64); quick steps come only in pivots and sharp cuts.
+  - Frozen legs in standing turns, tight turns and reversals: 0% for the dog, cat and fox (fox hind 0.5% in reversals).
+    The wolf's hind legs still pause in 9.5% of reversals and the bear's in 7% of standing turns, in the network's own
+    pose (no paw is held there to step). Planted paws also slide less (dog 0.52 -> 0.45, fox 0.59 -> 0.39, cat
+    0.89 -> 0.62, bear 0.35 -> 0.20).
+  - Retraining with turning samples drawn more often (`train_mann.py --turn-weight`, 1 and 3, with and without input
+    noise and a planted-paw loss) did not help: every version slid more (dog 0.81-1.16 against 0.45) or, running on its
+    own output, stopped stepping in some circles. The shipped network is unchanged.
 - **Muscle groups** (as anatomy has them): each leg segment's muscles are split into the group in front of the bone
   and the group behind it, firing at different moments, so muscles roll from back to front with every stride.
   - In front: the flexors and protractors that swing the leg forward (brachiocephalicus over the shoulder, biceps,

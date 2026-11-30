@@ -207,6 +207,7 @@ def main() -> int:
     ap.add_argument("--quant", choices=["none", "int8"], default="none", help="int8: expert weights stored as 8-bit codes with one scale per expert and output (4x smaller than float32, 2x smaller than float16)")
     ap.add_argument("--qat-epochs", type=int, default=6, help="quantisation-aware fine-tuning epochs after the main schedule (with --quant int8)")
     ap.add_argument("--lr", type=float, default=1.5e-3)
+    ap.add_argument("--turn-weight", type=float, default=0.0, help="draw turning samples more often: probability x (1 + w * min(1, |yaw rate| / 1.5 rad/s)) - the data's turning steps (paws stepping round, the body pivoting on them) are a small share of it")
     ap.add_argument("--foot-loss", type=float, default=0.0, help="weight of a contact loss: predicted paw velocity (m/s) squared, where the data says the paw is planted - less paw sliding")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
@@ -235,8 +236,12 @@ def main() -> int:
     hist = []
     budget = a.minutes * 60
     a.footf = foot_loss_fn(stats, len(names), [names.index(p) for p in PAWS], len(PAWS)) if a.foot_loss > 0 else None
+    if a.turn_weight > 0:
+        yr = np.abs(Y[:, len(names) * 6 + 2]); pw = 1 + a.turn_weight * np.minimum(1, yr / 1.5)
+        samp_w = torch.from_numpy(pw / pw.sum())
+        print(f"turn weighting: {100 * float((yr > 0.5).mean()):.1f}% of samples turn over 0.5 rad/s, drawn {100 * float(pw[yr > 0.5].sum() / pw.sum()):.1f}% of the time", flush=True)
     for ep in range(a.epochs):
-        model.train(); perm = torch.randperm(n); tl = 0.0; te = time.time(); pose0 = len(OFFS) * TS
+        model.train(); perm = torch.multinomial(samp_w, n, replacement=True) if a.turn_weight > 0 else torch.randperm(n); tl = 0.0; te = time.time(); pose0 = len(OFFS) * TS
         for s in range(steps_per_epoch):
             b = perm[s * a.batch:(s + 1) * a.batch]
             xb = Xn[b]
