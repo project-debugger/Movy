@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
-const animals = arg('animals', 'dog,wolf,fox,cat,bear,rabbit').split(',');
+const animals = arg('animals', 'dog,wolf,cat,rabbit').split(',');
 const rt = arg('rt', 'runtime/web'), model = arg('model', 'models/Movy-Animals.gguf'), hz = arg('hz', '60'), secs = arg('t', '40');
 const page = arg('page', 'tools/bench.html');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };

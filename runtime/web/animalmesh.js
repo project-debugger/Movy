@@ -61,20 +61,6 @@ export const ANIMAL_MODELS = {
       tail: ['Tail_01_056', 'Tail_02_057', 'Tail_03_058', 'Tail_04_059', 'Tail_05_060', 'Tail_06_061', 'Tail_07_062', 'Tail_08_063', 'Tail_09_064', 'Tail_10_065'],
     },
   },
-  fox: {
-    name: 'Fox', file: 'fox.glb', hips: 0.36, muscleType: 'canid', style: { cadence: 1.02, scapula: 0.6, track: 0.45, stepTurn: 1.5, tail: { hz: [5, 2], damping: 0.45 } },
-    credit: { title: 'Fox', author: 'alexanders823', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/4e37c303f8a241aaa2511bd9f3019273' },
-    rig: {
-      root: 'Fox__01', pelvis: 'Fox_ Pelvis_02', spine: ['Fox_ Spine_011', 'Fox_ Spine1_012'],
-      neck: ['Fox_ Neck_013', 'Fox_ Neck1_014', 'Fox_ Neck2_015'], head: 'Fox_ Head_016', nose: null,
-      // (the fox has shoulder blades - Clavicle bones - left unmapped before: its front legs swung from a frozen shoulder)
-      front: { L: [['Fox_ L Clavicle_018', 'Fox_ L UpperArm_00', 'Fox_ L Forearm_019', 'Fox_ L Hand_020'], 'Fox_ L Finger0_end_034'],
-        R: [['Fox_ R Clavicle_022', 'Fox_ R UpperArm_023', 'Fox_ R Forearm_024', 'Fox_ R Hand_025'], 'Fox_ R Finger0_end_036'] },
-      hind: { L: [['Fox_ L Thigh_03', 'Fox_ L Calf_04', 'Fox_ L HorseLink_05'], 'Fox_ L Foot_end_033'],
-        R: [['Fox_ R Thigh_07', 'Fox_ R Calf_08', 'Fox_ R HorseLink_09'], 'Fox_ R Foot_end_035'] },
-      tail: ['Fox_ Tail_027', 'Fox_ Tail1_028', 'Fox_ Tail2_029', 'Fox_ Tail3_030', 'Fox_ Tail4_031', 'Fox_ Tail5_032'],
-    },
-  },
   cat: {
     name: 'Cat', file: 'cat.glb', hips: 0.25, muscleType: 'felid', style: { cadence: 0.91, track: 0.65, stepTurn: 0.5, skinSeparate: true },
     credit: { title: 'Cat - Walking', author: 'pamoan10', license: 'CC BY-NC 4.0', url: 'https://sketchfab.com/3d-models/827aa2c7951747599629700703050673' },
@@ -86,18 +72,6 @@ export const ANIMAL_MODELS = {
       hind: { L: [['CATRigLLeg1_02', 'CATRigLLeg2_03', 'CATRigLLegAnkle_04'], 'CATRigLAnkleBone001_05'],
         R: [['CATRigRLeg1_06', 'CATRigRLeg2_07', 'CATRigRLegAnkle_08'], 'CATRigRAnkleBone001_09'] },
       tail: ['CATRigTail1_029', 'CATRigTail2_030', 'CATRigTail3_031', 'CATRigTail4_032', 'CATRigTail5_033'],
-    },
-  },
-  bear: {
-    name: 'Brown bear', file: 'bear.glb', hips: 0.95, muscleType: 'ursid', headLift: -18, style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.35, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4, hindPlant: 1, track: 1.1, soleStep: true, stepTurn: 0.25, skinSeparate: true },
-    credit: { title: 'Bear', author: 'Nyilonelycompany', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27' },
-    rig: {
-      root: 'spine.004_02', pelvis: 'spine.004_02', spine: ['spine.005_04', 'spine.006_05', 'spine.007_06', 'spine.008_07'],
-      neck: ['spine.009_08', 'spine.010_09'], head: 'spine.011_010', nose: ['nose.003_015'],
-      front: { L: [['shoulder.L_0101', 'front_thigh.L_0102', 'front_shin.L_0103', 'front_foot.L_0104'], 'f_middle.03.L_end_0212'],
-        R: [['shoulder.R_0123', 'front_thigh.R_0124', 'front_shin.R_0125', 'front_foot.R_0126'], 'f_middle.03.R_end_0216'] },
-      hind: { L: [['thigh.L_0148', 'shin.L_0149', 'foot.L_0150'], 'r_middle.03.L_end_0223'], R: [['thigh.R_0168', 'shin.R_0169', 'foot.R_0170'], 'r_middle.03.R_end_0227'] },
-      tail: ['spine.003_03'],
     },
   },
   rabbit: {
