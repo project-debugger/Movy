@@ -203,6 +203,15 @@ current pose + joint velocities ──────────────┘   
   them stretching and tearing in motion, beyond what fixing the weights in code could repair. The notes below that
   mention them record work done while they were in. With better-rigged models they can come back: the rig config in
   `runtime/web/animalmesh.js` (`ANIMAL_MODELS`) takes any rigged quadruped.
+- **Smoother animals** (measured on the rendered bones over the 40 s benchmark script):
+  - The levelling of the body (below) was blended from the levelled pose whenever the matcher moved to a new recording,
+    so each move applied it twice for a moment; blends now start from the pose before levelling, and the levelling
+    itself follows a critically damped spring. Spine, head and tail jerk back to their unlevelled values (dog spine 2376
+    -> 1690).
+  - Hand-overs: back from an action (a leap's landing) the recorded motion starts with the joints' own speed, not from
+    rest; into an action (lying down, rearing up) the network's first poses are blended from the recorded one over
+    ~0.2 s, on the drawn pose only (fed back to the network as its input, the blend made the wolf's leg shake).
+  - Jerk: dog 3002 -> 2522, wolf 2208 -> 1950, cat 3774 -> 3367; the wolf's worst jolts (99.9th percentile) 158k -> 103k.
 - **Skin and shadows** (all animals):
   - Shadows: the body is drawn with dual-quaternion skinning and its muscles, but the shadow was drawn with three.js's
     default depth material: linear skinning, no muscles, so the shadow showed a stretched, pinched body the animal
@@ -452,8 +461,9 @@ current pose + joint velocities ──────────────┘   
     ship: ground-truth ambient occlusion (three.js's GTAO), the soft contact shadow where things meet (paws on the floor,
     an arm by the body, under a belly), denoised.
   - Quality (button or Q; `?quality=`): Low (hard 1024 shadows, no occlusion), Medium (phones: soft 2048 shadows,
-    occlusion with 8 samples, up to 1.5x pixels), High (desktops), Ultra (4096 shadows, 16 samples). Auto starts from
-    the device and steps down a level when the frame rate stays under ~40 fps.
+    occlusion with 8 samples, up to 1.5x pixels), High (desktops), Ultra (4096 shadows, 16 samples). Auto starts phones on
+    Low and desktops on High, steps up after 5 s at a full 60 fps (a phone to Medium at most) and down after 2 s under
+    50 fps: a smooth frame rate first.
 - **Sound** (`runtime/web/sound.js`, Web Audio): birds by day (a recorded ambience, and now and then a single call off
   to one side) and crickets by night, crossfading with the light at dusk and dawn; real recordings (`assets/sounds/`, CC0 from OpenGameArt, credited in
   NOTICE; AAC with an Ogg Vorbis fallback): on every foot's landing one of five hard-soled steps on stone, never the

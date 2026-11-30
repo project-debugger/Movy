@@ -9,10 +9,10 @@
 //   env.render();                     // instead of renderer.render(scene, camera)
 //   env.setQuality('auto' | 'low' | 'medium' | 'high' | 'ultra'); env.paused = true; env.daylight  // 0 night .. 1 day
 //
-// Quality: low (phones that struggle) hard 1024 shadows, no occlusion, 1x pixels; medium (phones by default) soft 2048
+// Quality: low (phones start here) hard 1024 shadows, no occlusion, 1x pixels; medium (a phone's ceiling) soft 2048
 // shadows, occlusion with 8 samples, up to 1.5x pixels; high (desktops by default) soft 2048 shadows over a tighter area,
-// occlusion with 12 samples, up to 2x pixels; ultra soft 4096 shadows, 16 samples. 'auto' starts from the device's
-// kind and steps down a level if the frame rate stays under ~40 fps.
+// occlusion with 12 samples, up to 2x pixels; ultra soft 4096 shadows, 16 samples. 'auto' starts phones on low and
+// desktops on high, steps up after 5 s at a full 60 fps (to medium on a phone) and down after 2 s under 50 fps.
 
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -76,7 +76,10 @@ export class MovyEnvironment {
   setQuality(q) {
     this.auto = q === 'auto';
     const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-    this.level = this.auto ? (phone ? 'medium' : 'high') : q; this.apply();
+    // (auto: phones start on low and earn their way up - a smooth 60 fps matters more than ambient occlusion; desktops
+    // start on high; neither goes above its ceiling on its own)
+    this.ceiling = phone ? 'medium' : 'high';
+    this.level = this.auto ? (phone ? 'low' : 'high') : q; this.apply();
   }
   apply() {
     const T = this.T, L = LEVELS[this.level], r = this.renderer, max = r.capabilities.maxTextureSize || 4096;
@@ -133,11 +136,13 @@ export class MovyEnvironment {
     const tgt = new T.Vector3().addScaledVector(rgt, a).addScaledVector(u2, b).addScaledVector(dir, d);
     this.light.target.position.copy(tgt); this.light.position.copy(tgt).addScaledVector(dir, 25);
     this.sky.position.copy(this.camera.position);
-    // auto quality: a level down if the frame rate stays under ~40 fps for 3 s
+    // auto quality: a level down if the frame rate stays under ~50 fps for 2 s; a level up (to the device's ceiling) after
+    // 5 s at 58 fps or more; never back up to a level it had to leave
     if (this.auto && dt > 0) {
       const F = this.fps; F.t += dt; F.n++;
-      if (F.t >= 1) { const fps = F.n / F.t; F.low = fps < 40 ? F.low + 1 : 0; F.t = 0; F.n = 0;
-        if (F.low >= 3) { const i = QUALITY_LEVELS.indexOf(this.level); if (i > 0) { this.level = QUALITY_LEVELS[i - 1]; this.apply(); } F.low = 0; } }
+      if (F.t >= 1) { const fps = F.n / F.t, i = QUALITY_LEVELS.indexOf(this.level); F.low = fps < 50 ? F.low + 1 : 0; F.high = fps >= 58 ? (F.high || 0) + 1 : 0; F.t = 0; F.n = 0;
+        if (F.low >= 2 && i > 0) { this.cap = i - 1; this.level = QUALITY_LEVELS[i - 1]; this.apply(); F.low = 0; }
+        else if (F.high >= 5 && i < Math.min(QUALITY_LEVELS.indexOf(this.ceiling), this.cap ?? 9)) { this.level = QUALITY_LEVELS[i + 1]; this.apply(); F.high = 0; } }
     }
   }
 }

@@ -320,6 +320,9 @@ export class NeuralAnimal {
     this.lieS += (this.lie - this.lieS) * (1 - Math.exp(-dt * 2.5));
     // moving and turning: real recorded dog motion (motion matching), unless an action is playing or about to
     if (this.moves && this.lie < 0.5 && this.lieS < 0.04 && !(sinceJump > -0.1 && sinceJump < 1.1) && !(sinceRear > -0.7 && sinceRear < 1.9)) { this.mmStep(dt, des, labelsAt); return; }
+    // handing over from the recordings to the network (an action starting): the network's first poses can sit a few
+    // centimetres from the recorded one; that offset decays over ~0.2 s instead of snapping
+    if (this.mmActive && this.mm?.out) { this.netBlend = { from: this.pose.slice(), fromPrev: this.mm.prevOut || this.pose.slice(), started: false }; }
     this.mmActive = false;
     // ---- desired path (critically damped spring from the current root velocity)
     const want = [], hl = RESPONSE.pathHalfLife; // player's path: critically damped spring toward the command
@@ -354,7 +357,7 @@ export class NeuralAnimal {
       X[q++] = px; X[q++] = pz; X[q++] = dx; X[q++] = dz; X[q++] = rvx; X[q++] = rvz;
       for (const v of lab) X[q++] = v;
     }
-    X.set(this.pose, q); q += P * 3; X.set(this.vel, q);
+    X.set(this.netIn || this.pose, q); q += P * 3; X.set(this.vel, q);
     // gating input: paw velocities, root velocity, path velocity at +0.5 s and +1 s, labels now and in 0.5 s
     const G = new Float32Array(net.ng); let g = 0;
     for (const pn of m.paws) { const j = this.ix[pn]; G[g++] = this.vel[j * 3]; G[g++] = this.vel[j * 3 + 1]; G[g++] = this.vel[j * 3 + 2]; }
@@ -403,7 +406,7 @@ export class NeuralAnimal {
     // one step; a short asymmetric filter (lands in ~25 ms, lifts in ~45 ms) keeps the paw's roll continuous
     for (let k = 0; k < 4; k++) { const c = clamp(this.pawC[k], 0, 1), up = c > this.pawS[k]; this.pawS[k] += (c - this.pawS[k]) * (1 - Math.exp(-dt / (up ? 0.025 : 0.045))); }
     // pose: average of the predicted pose and the previous pose advanced by the predicted velocity
-    const prevW = this.toWorldPoseRaw(this.pose, oldPos, oldYaw);
+    const prevW = this.toWorldPoseRaw(this.netIn || this.pose, oldPos, oldYaw);
     for (let j = 0; j < P; j++) {
       const wx = prevW[j * 3] + (c1 * nV[j * 3] + s1 * nV[j * 3 + 2]) * dt, wy = prevW[j * 3 + 1] + nV[j * 3 + 1] * dt, wz = prevW[j * 3 + 2] + (-s1 * nV[j * 3] + c1 * nV[j * 3 + 2]) * dt;
       const dx = wx - this.pos[0], dz = wz - this.pos[1], lx = c1 * dx - s1 * dz, lz = s1 * dx + c1 * dz;
@@ -417,6 +420,15 @@ export class NeuralAnimal {
       if (d < 1e-6) continue;
       nP[j * 3] = nP[p * 3] + dx / d * L; nP[j * 3 + 1] = nP[p * 3 + 1] + dy / d * L; nP[j * 3 + 2] = nP[p * 3 + 2] + dz / d * L;
     }
+    // (the network reads its own last pose, unblended: fed the blended one, it fought the offset and the legs shook)
+    this.netIn = nP.slice();
+    if (this.netBlend) {
+      const B = this.netBlend, P3 = P * 3;
+      if (!B.started) { B.started = true; B.off = new Float32Array(P3); B.offV = new Float32Array(P3); for (let i = 0; i < P3; i++) B.off[i] = B.from[i] - nP[i]; }
+      let mx = 0; for (let i = 0; i < P3; i++) { const [x, v] = decay(B.off[i], B.offV[i], 0.2, dt); B.off[i] = x; B.offV[i] = v; nP[i] += x; mx = Math.max(mx, Math.abs(x)); }
+      if (mx < 1e-4) this.netBlend = null;
+    }
+    this.lastPose = this.pose;
     this.pose = nP; this.vel = nV;
     if (this.style.bound) { this.poseHist.push(nP.slice()); if (this.poseHist.length > 8) this.poseHist.shift(); }
     this.hist.push({ x: this.pos[0], z: this.pos[1], yaw: this.yaw, vx: wvx, vz: wvz, lab: labelsAt(0) });
@@ -450,7 +462,9 @@ export class NeuralAnimal {
     if (!this.mmActive) {
       // (re)entering, at the start or after an action: carry on from the pose the body has now
       mm.sim = { x: this.pos[0], z: this.pos[1], vx: this.rootVel[0], vz: this.rootVel[1], ax: 0, az: 0, yaw: this.yaw };
-      mm.out = this.pose.slice(); mm.outV.fill(0); mm.t = 1; mm.enter = true; this.mmActive = true;
+      // (the joints keep the speed they had: started from rest, the legs jerked as a leap's landing handed over)
+      mm.out = this.pose.slice(); if (this.lastPose) for (let i = 0; i < P * 3; i++) mm.outV[i] = (this.pose[i] - this.lastPose[i]) / dt; else mm.outV.fill(0);
+      mm.t = 1; mm.enter = true; this.mmActive = true; this.netBlend = null; this.netIn = null;
     }
     const sim = mm.sim;
     const springV = (st, tv, hl, h) => { const om = 2 / hl, e = Math.exp(-om * h), jx = st.vx - tv[0], jz = st.vz - tv[1], j1x = st.ax + jx * om, j1z = st.az + jz * om;
@@ -498,6 +512,9 @@ export class NeuralAnimal {
       if (d > 1e-6) { out[j * 3] = out[p * 3] + ax / d * L; out[j * 3 + 1] = out[p * 3 + 1] + ay / d * L; out[j * 3 + 2] = out[p * 3 + 2] + az / d * L; }
     }
     for (let i = 0; i < P * 3; i++) mm.outV[i] = (out[i] - mm.out[i]) / dt;
+    // (the blends between recordings start from the pose before the levelling below: started from the levelled one, each
+    // move to a new recording applied the levelling twice for a moment - a small jolt at every move)
+    mm.prevOut = mm.out; mm.out = out.slice();
     // level on average: the recorded dog carries its body rolled ~4 degrees to one side on the whole (standing and
     // walking; the network, trained on both mirror images, stands level), which read as a crooked animal. The slow
     // average roll of the hips and shoulders (over ~1 s moving, ~0.1 s standing, as the recorded dog shifts its weight) is
@@ -505,18 +522,21 @@ export class NeuralAnimal {
     // (hips and shoulders apart, blended along the body: the recordings roll them by different amounts)
     // (each measured as the rig frames the body: the left-right line made square to the spine, Hips -> Spine1 for the
     // hips, Spine1 -> Neck for the shoulders; a sideways curve of the back otherwise left the pelvis rolled 3-5 degrees)
-    { const ix = this.ix, k = 1 - Math.exp(-dt / lerp(0.8, 0.12, this.stillW ?? 0)), J = (j) => [out[j * 3], out[j * 3 + 1], out[j * 3 + 2]];
+    if (!globalThis.MOVY_NO_ROLL) { const ix = this.ix, k = 1 - Math.exp(-dt / lerp(0.8, 0.4, this.stillW ?? 0)), J = (j) => [out[j * 3], out[j * 3 + 1], out[j * 3 + 2]];
       const rl = (l, r, a, b) => { const L = J(l), R = J(r), A = J(a), B = J(b), f = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], fl = Math.hypot(...f) || 1;
         const s = [L[0] - R[0], L[1] - R[1], L[2] - R[2]], d = (s[0] * f[0] + s[1] * f[1] + s[2] * f[2]) / (fl * fl), q = [s[0] - f[0] * d, s[1] - f[1] * d, s[2] - f[2] * d];
         return Math.atan2(q[1], Math.hypot(q[0], q[2]) * Math.sign(q[0] || 1)); };
       const rH = rl(ix.LeftUpLeg, ix.RightUpLeg, ix.Hips, ix.Spine1), rF = rl(ix.LeftShoulder, ix.RightShoulder, ix.Spine1, ix.Neck);
-      mm.rollH = (mm.rollH ?? rH) + (rH - (mm.rollH ?? rH)) * k; mm.rollF = (mm.rollF ?? rF) + (rF - (mm.rollF ?? rF)) * k;
+      // (the slow average, then a critically damped spring toward it: corrected at once, the levelling itself shook the
+      // spine, head and tail - their jerk up 40%)
+      mm.avgH = (mm.avgH ?? rH) + (rH - (mm.avgH ?? rH)) * k; mm.avgF = (mm.avgF ?? rF) + (rF - (mm.avgF ?? rF)) * k;
+      const spr = (x, v, tgt) => { const om = 2 / 0.35, e = Math.exp(-om * dt), j = x - tgt, j1 = v + j * om; return [tgt + e * (j + j1 * dt), e * (v - j1 * om * dt)]; };
+      [mm.rollH, mm.rollHV] = spr(mm.rollH ?? mm.avgH, mm.rollHV ?? 0, mm.avgH); [mm.rollF, mm.rollFV] = spr(mm.rollF ?? mm.avgF, mm.rollFV ?? 0, mm.avgF);
       const zH = 0.5 * (out[ix.LeftUpLeg * 3 + 2] + out[ix.RightUpLeg * 3 + 2]), zF = 0.5 * (out[ix.LeftArm * 3 + 2] + out[ix.RightArm * 3 + 2]), dz = zF - zH || 1;
       for (let j = 0; j < P; j++) {
         const u = clamp((out[j * 3 + 2] - zH) / dz, 0, 1), a = -lerp(mm.rollH, mm.rollF, u), cr = Math.cos(a), sr = Math.sin(a), x = out[j * 3], y = out[j * 3 + 1];
         out[j * 3] = cr * x - sr * y; out[j * 3 + 1] = sr * x + cr * y;
       } }
-    mm.out = out;
     // joint velocities as the network has them (world motion in the new body frame), for the network's hand-over
     const pw = this.toWorldPoseRaw(oldPose, oldPos, oldYaw), nw = this.toWorldPoseRaw(out, this.pos, this.yaw), c1 = Math.cos(this.yaw), s1 = Math.sin(this.yaw), vel = new Float32Array(P * 3);
     for (let j = 0; j < P; j++) { const vx = (nw[j * 3] - pw[j * 3]) / dt, vz = (nw[j * 3 + 2] - pw[j * 3 + 2]) / dt; vel[j * 3] = c1 * vx - s1 * vz; vel[j * 3 + 1] = (nw[j * 3 + 1] - pw[j * 3 + 1]) / dt; vel[j * 3 + 2] = s1 * vx + c1 * vz; }
@@ -640,7 +660,7 @@ export class NeuralAnimal {
           // a planted paw the body has moved away from is lifted and placed, not dragged over the ground (dragged paws
           // were 40-70% of the paw slide in turns), and so is one the straightened leg can no longer reach (it was pulled
           // along); only if its mate is not stepping too, else it slides as before
-          else if (d > dragLag || len(sub(add(An0, sub(L.p, p)), A)) > reach) {
+          else if (!globalThis.MOVY_NO_RESTEP && (d > dragLag || len(sub(add(An0, sub(L.p, p)), A)) > reach)) {
             // late in the stance (the network about to lift it) the paw just lifts off early and follows the network's
             // own swing; earlier, it takes a quick step - a quick step for each, it added a step to most of the network's
             if (c < 0.8 || mate.re) { L.on = false; L.rel = true; L.off = sub(L.p, p); }
@@ -655,7 +675,7 @@ export class NeuralAnimal {
       const vh = L.pp ? Math.hypot(p[0] - L.pp[0], p[2] - L.pp[2]) / Math.max(dt, 1e-4) / this.scale : 0; L.pp = p.slice();
       const sw = !L.on && !L.re ? Math.max(L.rel ? 0.5 : 0, clamp((vh - 0.4) / 0.8, 0, 1)) : 0, clr = Math.max(0, swingClear * sw * sw * (3 - 2 * sw) - (p[1] - pawR));
       L.up = (L.up || 0) + (clr - (L.up || 0)) * Math.min(1, dt / 0.035);
-      if (!L.re && L.up > 1e-4) up = L.up;
+      if (!L.re && L.up > 1e-4 && !globalThis.MOVY_NO_LIFT) up = L.up;
       if (!L.on && !L.re) { const kl = Math.min(1, dt / 0.06); L.lead[0] += (leadT[0] - L.lead[0]) * kl; L.lead[2] += (leadT[2] - L.lead[2]) * kl; }
       const ld = L.re ? 0 : 1 - L.w, hasLead = ld > 1e-3 && Math.abs(L.lead[0]) + Math.abs(L.lead[2]) > 1e-5;
       const goal = L.on || L.re ? 1 : 0; L.w += (goal - L.w) * (1 - Math.exp(-dt / (L.on ? 0.02 : 0.07)));

@@ -32,7 +32,7 @@ for (const a of animals) {
   for (let i = 0; i < 1200 && !failed && !(await pg.evaluate(() => !!window.RESULT)); i++) await new Promise((r) => setTimeout(r, 250));
   const r = failed ? { animal: a, error: failed } : await pg.evaluate(() => window.RESULT);
   rows.push(r); await pg.close();
-  console.log(JSON.stringify(r.groups ? { animal: r.animal, checksum: r.checksum, groups: r.groups } : r));
+  console.log(JSON.stringify(r.groups ? { animal: r.animal, checksum: r.checksum, groups: r.groups } : r)); if (r.events) console.log(JSON.stringify(r.events.slice(0, 20)));
 }
 await browser.close(); server.close();
 const keys = ['animal', 'cost_ms', 'net_ms', 'rig_ms', 'fx_ms', 'cost_p95', 'accel', 'jerk', 'stepjerk', 'pops', 'slide', 'netslide', 'turn_s', 'stop_s', 'failures'];
