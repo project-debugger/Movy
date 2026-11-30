@@ -26,10 +26,13 @@ const HEAD_LIMIT = { yaw: 40, up: 30, down: 50, roll: 10 }, NECK_LIMIT = { yaw: 
 //   legReach (network legs longer than the model's: straighter legs), metaStiff (0-1: lower leg pulled toward the body's down axis),
 //   gait 'rabbit' (legs and back from rabbitgait.js: hop-walk and half-bound), gaitSpeed ({ walk, run, sprint } speed factors),
 //   pawFlex (degrees a lifted paw may curl, default 100), muscle / belly (strength of the muscle and belly-sway effects),
-//   spineFlex (0-1: how much of the dog's back bend a stiffer-backed species keeps), scapula (0-1: shoulder-blade swing kept), tail ({ hz: [root, tip], damping, inertia }: follow-through)
+//   spineFlex (0-1: how much of the dog's back bend a stiffer-backed species keeps), scapula (0-1: shoulder-blade swing kept), tail ({ hz: [root, tip], damping, inertia }: follow-through),
+//   track (paws' distance from the midline trotting and galloping, 1 = the dog's: foxes and wolves single-track, placing
+//   their paws almost in one line under the body), hindPlant (0-1 how flat a planted hind foot lies: bears walk flat on
+//   their soles, plantigrade; dogs and cats on their toes, the heel up)
 export const ANIMAL_MODELS = {
   dog: {
-    name: 'Dog', file: 'dog.glb', hips: 0.40,
+    name: 'Dog', file: 'dog.glb', hips: 0.40, muscleType: 'canid',
     credit: { title: 'Animated Dog, Shiba Inu', author: 'quander', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/9abfce885a834399b2c3ccaed51cd474' },
     rig: {
       root: 'COG_jnt.5_03', pelvis: 'pelvis_jnt.6_04', spine: ['spine_1_jnt.35_033', 'spine_2_jnt.36_034', 'chest_jnt.37_035'],
@@ -42,7 +45,7 @@ export const ANIMAL_MODELS = {
     },
   },
   wolf: {
-    name: 'Wolf', file: 'wolf.glb', hips: 0.72, style: { tail: { hz: [5, 2], damping: 0.45 } },
+    name: 'Wolf', file: 'wolf.glb', hips: 0.72, muscleType: 'canid', style: { track: 0.55, tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Wolf', author: 'HiagoTadeu', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/9e7aceacef0f4486b605abdf1f62e4ac' },
     rig: {
       root: 'Root_01', pelvis: 'Spine_06_02', spine: ['Spine_05_03', 'Spine_04_04', 'Spine_03_05', 'Spine_02_06', 'Spine_01_07'],
@@ -55,7 +58,7 @@ export const ANIMAL_MODELS = {
     },
   },
   fox: {
-    name: 'Fox', file: 'fox.glb', hips: 0.36, style: { cadence: 1.08, scapula: 0.6, tail: { hz: [5, 2], damping: 0.45 } },
+    name: 'Fox', file: 'fox.glb', hips: 0.36, muscleType: 'canid', style: { cadence: 1.08, scapula: 0.6, track: 0.45, tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Fox', author: 'alexanders823', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/4e37c303f8a241aaa2511bd9f3019273' },
     rig: {
       root: 'Fox__01', pelvis: 'Fox_ Pelvis_02', spine: ['Fox_ Spine_011', 'Fox_ Spine1_012'],
@@ -69,7 +72,7 @@ export const ANIMAL_MODELS = {
     },
   },
   cat: {
-    name: 'Cat', file: 'cat.glb', hips: 0.25, style: { cadence: 1.1 },
+    name: 'Cat', file: 'cat.glb', hips: 0.25, muscleType: 'felid', style: { cadence: 1.1, track: 0.65 },
     credit: { title: 'Cat - Walking', author: 'pamoan10', license: 'CC BY-NC 4.0', url: 'https://sketchfab.com/3d-models/827aa2c7951747599629700703050673' },
     rig: {
       root: 'CATRigHub001_01', pelvis: 'CATRigHub001_01', spine: ['CATRigSpine1_010', 'CATRigSpine7_011', 'CATRigSpine8_012', 'CATRigSpine4_013', 'CATRigSpine5_014', 'CATRigHub002_015'],
@@ -82,7 +85,7 @@ export const ANIMAL_MODELS = {
     },
   },
   bear: {
-    name: 'Brown bear', file: 'bear.glb', hips: 0.95, style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.7, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4 },
+    name: 'Brown bear', file: 'bear.glb', hips: 0.95, muscleType: 'ursid', style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.7, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4, hindPlant: 1, track: 1.1 },
     credit: { title: 'Bear', author: 'Nyilonelycompany', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27' },
     rig: {
       root: 'spine.004_02', pelvis: 'spine.004_02', spine: ['spine.005_04', 'spine.006_05', 'spine.007_06', 'spine.008_07'],
@@ -94,7 +97,7 @@ export const ANIMAL_MODELS = {
     },
   },
   rabbit: {
-    name: 'Rabbit', file: 'rabbit.glb', hips: 0.17, style: { muscle: 0.5, gait: 'rabbit', cadence: 1.15, gaitSpeed: { walk: 0.45, sprint: 1.25 } },
+    name: 'Rabbit', file: 'rabbit.glb', hips: 0.17, muscleType: 'leporid', style: { muscle: 0.5, gait: 'rabbit', cadence: 1.15, gaitSpeed: { walk: 0.45, sprint: 1.25 } },
     credit: { title: 'Rabbit Rigged', author: 'FourthGreen', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/e7213589744d436b9d96e2dbb31198a5' },
     rig: {
       root: 'Root_M_02', pelvis: 'Root_M_02', spine: ['Spine1_M_011', 'Spine2_M_012', 'Chest_M_013'],
@@ -159,12 +162,35 @@ function standUpright(T, scene, group, pelvis, neck, legs) {
 // vertical bounce. Displacement is along the surface normal, in the vertex shader, before skinning.
 // style.muscle and style.belly scale the two effects per species.
 const bell = (t, c, w) => { const x = (t - c) / w; return x <= -1 || x >= 1 ? 0 : (1 - x * x) * (1 - x * x); };
+// Muscle groups, as in a real quadruped's legs: each leg segment's muscles are split into the group in front of the bone
+// (cranial: the flexors and protractors that swing the leg forward - brachiocephalicus over the shoulder, biceps,
+// quadriceps, the shin's tibialis) and the group behind it (caudal: the extensors that carry the weight and push off -
+// triceps, the hamstrings and gluteals, the calf's gastrocnemius and the forearm's flexors). The caudal group tenses
+// through the stance (most at push-off, the joints bent under load), the cranial group as the leg swings forward, so
+// muscles roll from back to front with every stride instead of the whole limb swelling at once.
+// Per species (relative strength, as anatomy has it): fShoulder / fUpper / fLower, hUpper / hLower: [cranial, caudal];
+// ridge: the shoulder blades' top edges rising above the back under load (cats walk with them showing); hump: the
+// muscle mass over the shoulders that a bear's front legs dig with
+const MUSCLE_TYPES = {
+  // canids: lean runners: triceps and hamstrings well defined, long tendons below (the lower legs barely swell)
+  canid: { fShoulder: [0.8, 0.6], fUpper: [0.6, 1.0], fLower: [0.35, 0.45], hUpper: [0.8, 1.0], hLower: [0.3, 0.8], ridge: 0.2, hump: 0 },
+  // cats: supple, a powerful hind push (hamstrings and calf) and shoulder blades that ride up with each step
+  felid: { fShoulder: [0.7, 0.5], fUpper: [0.55, 0.8], fLower: [0.45, 0.55], hUpper: [0.75, 1.1], hLower: [0.35, 1.0], ridge: 1.0, hump: 0 },
+  // bears: digging forelimbs: a heavy shoulder hump and forearms, under a thick fat layer (muscles soften: style.muscle)
+  ursid: { fShoulder: [1.0, 0.9], fUpper: [0.7, 1.0], fLower: [0.7, 0.7], hUpper: [0.7, 0.9], hLower: [0.3, 0.6], ridge: 0, hump: 1.0 },
+  // rabbits: everything in the hind legs (thighs and calves that throw the body forward); slight front legs
+  leporid: { fShoulder: [0.4, 0.3], fUpper: [0.35, 0.4], fLower: [0.25, 0.3], hUpper: [1.0, 1.3], hLower: [0.4, 1.2], ridge: 0, hump: 0 },
+};
 class AnimalBodyFX {
   constructor(T, scene, model) {
-    this.T = T; this.m = model; this.enabled = true; this.phase = 0; this.effort = 0; this.jig = 0; this.jigV = 0; this.prevY = null; this.prevVy = 0;
+    this.T = T; this.m = model; this.enabled = !globalThis.MOVY_NO_FX; this.phase = 0; this.effort = 0; this.jig = 0; this.jigV = 0; this.prevY = null; this.prevVy = 0;
     this.tension = new Map(); this.kM = model.cfg.style?.muscle ?? 1; this.kB = model.cfg.style?.belly ?? 1;
+    this.mt = MUSCLE_TYPES[model.cfg.muscleType] || MUSCLE_TYPES.canid; this.swingT = new Map(); this.prevTip = new Map();
     const cat = new Map(), put = (o, c) => { if (o && !cat.has(o)) cat.set(o, c); };
     const P = (o) => model.restP.get(o), seg = new Map(); // limb bone -> [rest start, rest end]
+    // the body's forward axis at rest (hips toward shoulders), to tell a muscle in front of a bone from one behind it
+    const fwd0 = new T.Vector3().subVectors(P(model.front.L.bones.find(Boolean)), P(model.hind.L.bones[0])).setY(0).normalize();
+    this.fwd0 = fwd0; const up0 = new T.Vector3(0, 1, 0);
     for (const l of [model.front.L, model.front.R]) {
       const b = l.bones, pts = [...b.map((o) => o && P(o)), l.tip0];
       const next = (k) => { for (let j = k + 1; j < pts.length; j++) if (pts[j]) return pts[j]; return l.tip0; };
@@ -189,21 +215,28 @@ class AnimalBodyFX {
       const drivenSet = new Set(model.driven), bones = o.skeleton.bones;
       const owner = bones.map((b) => { for (let x = b; x; x = x.parent) if (drivenSet.has(x)) return cat.has(x) ? x : null; return null; });
       // per vertex: muscle-belly weight (x) and belly underside weight (y), from its strongest bone's owner
-      const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = g.attributes.position.count, attr = new Float32Array(n * 2);
+      const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = g.attributes.position.count, attr = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {
         let best = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (w > bw) { bw = w; best = si.getComponent(i, k); } }
         const ow = owner[best]; if (!ow) continue;
         const c = cat.get(ow); o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld);
         if (c === 'chest' || c === 'belly') {
-          attr[i * 2] = c === 'chest' ? 1 : 0.6;
-          attr[i * 2 + 1] = Math.max(0, Math.min(1, (P(ow).y - v.y) / (0.35 * h))); // the lower it hangs, the more it sways
+          attr[i * 3] = c === 'chest' ? 1 : 0.6;
+          attr[i * 3 + 1] = Math.max(0, Math.min(1, (P(ow).y - v.y) / (0.35 * h))); // the lower it hangs, the more it sways
         } else {
           const [a0, a1] = seg.get(ow), dx = a1.x - a0.x, dy = a1.y - a0.y, dz = a1.z - a0.z, L2 = dx * dx + dy * dy + dz * dz || 1;
-          const t = ((v.x - a0.x) * dx + (v.y - a0.y) * dy + (v.z - a0.z) * dz) / L2;
-          attr[i * 2] = bell(t, belly[c][0], belly[c][1]);
+          const t = ((v.x - a0.x) * dx + (v.y - a0.y) * dy + (v.z - a0.z) * dz) / L2, wb = bell(t, belly[c][0], belly[c][1]);
+          // in front of the bone (cranial) or behind it (caudal): the offset from the bone's axis against the body's
+          // forward made square to the bone; the flanks share both groups
+          const ax = new T.Vector3(dx, dy, dz).normalize(), off = new T.Vector3(v.x - a0.x - dx * t, v.y - a0.y - dy * t, v.z - a0.z - dz * t);
+          const fw = fwd0.clone().addScaledVector(ax, -fwd0.dot(ax)); if (fw.lengthSq() < 1e-6) fw.copy(up0); fw.normalize();
+          const side = off.lengthSq() > 1e-12 ? off.normalize().dot(fw) : 0, cr = Math.max(0, Math.min(1, 0.5 + side)), ca = 1 - cr;
+          // the shoulder's top edge (scapula ridge / bear hump): skin above the shoulder joint joins the caudal group
+          const top = c === 'shoulder' ? Math.max(0, Math.min(1, (v.y - a0.y) / (0.12 * h))) : 0;
+          attr[i * 3] = wb * cr; attr[i * 3 + 2] = Math.min(1, wb * ca + top * (this.mt.ridge + this.mt.hump) * 0.8);
         }
       }
-      g.setAttribute('aMuscle', new T.BufferAttribute(attr, 2));
+      g.setAttribute('aMuscle', new T.BufferAttribute(attr, 3));
       const data = new Float32Array(bones.length * 4), tex = new T.DataTexture(data, bones.length, 1, T.RGBAFormat, T.FloatType);
       tex.needsUpdate = true;
       const pv = model.pelvis, bi = bones.indexOf(pv) >= 0 ? bones.indexOf(pv) : 0;
@@ -244,7 +277,7 @@ class AnimalBodyFX {
               float l = length(dq_q); dq_q /= l; dq_d /= l;
             }
           #endif`;
-          sh.vertexShader = 'uniform sampler2D uMuscleTex;\nuniform float uMuscleUnit;\nuniform sampler2D uDQ;\nuniform float uUseDQ;\nattribute vec2 aMuscle;\n' + sh.vertexShader
+          sh.vertexShader = 'uniform sampler2D uMuscleTex;\nuniform float uMuscleUnit;\nuniform sampler2D uDQ;\nuniform float uUseDQ;\nattribute vec3 aMuscle;\n' + sh.vertexShader
             .replace('#include <skinnormal_vertex>', `${DQ}
           #ifdef USE_SKINNING
             if (uUseDQ > 0.5) { vec3 n = (bindMatrix * vec4(objectNormal, 0.0)).xyz; n += 2.0 * cross(dq_q.xyz, cross(dq_q.xyz, n) + dq_q.w * n); objectNormal = normalize((bindMatrixInverse * vec4(n, 0.0)).xyz);
@@ -272,10 +305,10 @@ class AnimalBodyFX {
           #ifdef USE_SKINNING
           { vec4 a = texelFetch(uMuscleTex, ivec2(int(skinIndex.x), 0), 0) * skinWeight.x + texelFetch(uMuscleTex, ivec2(int(skinIndex.y), 0), 0) * skinWeight.y
                    + texelFetch(uMuscleTex, ivec2(int(skinIndex.z), 0), 0) * skinWeight.z + texelFetch(uMuscleTex, ivec2(int(skinIndex.w), 0), 0) * skinWeight.w;
-            transformed += normal * (a.r * aMuscle.x + a.g * aMuscle.y) * uMuscleUnit; }
+            transformed += normal * (a.r * aMuscle.x + a.g * aMuscle.y + a.b * aMuscle.z) * uMuscleUnit; }
           #endif`);
         };
-        mat.customProgramCacheKey = () => 'animal-body-fx-4-dqs';
+        mat.customProgramCacheKey = () => 'animal-body-fx-5-groups';
         mat.needsUpdate = true;
       }
       this.meshes.push({ data, tex, owner });
@@ -284,7 +317,7 @@ class AnimalBodyFX {
   // contacts: paw contact weights (front L/R, hind L/R); speed in m/s
   update(contacts, speed, dt) {
     if (!(dt > 0)) return;
-    const T = this.T, m = this.m, h = m.hips, val = new Map(), sway = new Map();
+    const T = this.T, m = this.m, h = m.hips, val = new Map(), sway = new Map(), val2 = new Map();
     if (this.enabled) {
       const effT = Math.min(1, speed / (4.5 * h + 0.5));
       this.effort += (effT - this.effort) * (1 - Math.exp(-dt / 0.6));
@@ -308,15 +341,25 @@ class AnimalBodyFX {
         const u = kind === 'front' ? b[b.length - 3] || b[0] : b[0], lo = kind === 'front' ? b[b.length - 2] : b[1], end = kind === 'front' ? b[b.length - 1] : b[2];
         let flex = 0;
         if (u && lo && end) { const P = (o) => o.getWorldPosition(new T.Vector3()); flex = Math.min(1, P(lo).sub(P(u)).angleTo(P(end).sub(P(lo))) / 1.6); }
+        // caudal (extensors): carrying the weight, most on a bent, loaded leg; cranial (flexors / protractors): swinging
+        // the paw forward (its speed forward relative to the body, against the gait's pace)
+        const tip = l.tip[0].getWorldPosition(new T.Vector3()), hipW = m.pelvis.getWorldPosition(new T.Vector3()), rel = tip.sub(hipW);
+        const pt = this.prevTip.get(l); this.prevTip.set(l, rel.clone());
+        const fw = this.fwd0.clone().applyQuaternion(m.pelvis.getWorldQuaternion(new T.Quaternion())).setY(0).normalize();
+        const vf = pt ? rel.clone().sub(pt).dot(fw) / dt : 0, swing = Math.max(0, Math.min(1, vf / (1.5 * h + 0.6 * speed + 0.05)));
         const target = load * (0.45 + 0.55 * flex) * (0.7 + 0.3 * E) + 0.25 * E, prev = this.tension.get(l) ?? target, tn = prev + (target - prev) * ease;
-        this.tension.set(l, tn);
-        const bulge = h * this.kM * (0.0025 + 0.0085 * tn);
-        if (u) val.set(u, bulge); if (lo) val.set(lo, 0.7 * bulge); if (kind === 'front' && l.bones[0]) val.set(l.bones[0], 0.6 * bulge);
+        const sT = (1 - load) * swing * (0.45 + 0.55 * E) + 0.15 * E, sp = this.swingT.get(l) ?? sT, ts = sp + (sT - sp) * ease;
+        this.tension.set(l, tn); this.swingT.set(l, ts);
+        const mt = this.mt, base = h * this.kM, cau = base * (0.0025 + 0.0085 * tn), cra = base * (0.002 + 0.0085 * ts);
+        const set = (o, w) => { if (o) { val.set(o, cra * w[0]); val2.set(o, cau * w[1]); } };
+        if (kind === 'front') { set(u, mt.fUpper); set(lo, mt.fLower); if (l.bones[0]) set(l.bones[0], [mt.fShoulder[0], mt.fShoulder[1] + 0.5 * (mt.ridge + mt.hump) * tn]); }
+        else { set(u, mt.hUpper); set(lo, mt.hLower); }
       }
     }
     for (const me of this.meshes) {
       let changed = false;
-      me.owner.forEach((o, i) => { const v = o ? val.get(o) || 0 : 0, g = o ? sway.get(o) || 0 : 0; if (me.data[i * 4] !== v || me.data[i * 4 + 1] !== g) { me.data[i * 4] = v; me.data[i * 4 + 1] = g; changed = true; } });
+      me.owner.forEach((o, i) => { const v = o ? val.get(o) || 0 : 0, g = o ? sway.get(o) || 0 : 0, c2 = o ? val2.get(o) ?? v : 0;
+        if (me.data[i * 4] !== v || me.data[i * 4 + 1] !== g || me.data[i * 4 + 2] !== c2) { me.data[i * 4] = v; me.data[i * 4 + 1] = g; me.data[i * 4 + 2] = c2; changed = true; } });
       if (changed) me.tex.needsUpdate = true;
     }
   }
@@ -542,7 +585,7 @@ export class AnimalModel {
         const Qswing = new T.Quaternion().setFromUnitVectors(restOff.clone().applyQuaternion(yq).normalize(), metaDir).multiply(Qplant);
         const flexMax = (this.cfg.style?.pawFlex ?? 100) * Math.PI / 180; // bears and elephants barely curl their feet
         const ang = Qplant.angleTo(Qswing); if (ang > flexMax) Qswing.copy(Qplant.clone().slerp(Qswing, flexMax / ang));
-        Qpaw = Qswing.clone().slerp(Qplant, w * (kind === 'front' ? 1 : HIND_PLANT));
+        Qpaw = Qswing.clone().slerp(Qplant, w * (kind === 'front' ? 1 : this.cfg.style?.hindPlant ?? HIND_PLANT));
         target = tipT.clone().sub(restOff.clone().applyQuaternion(restQ.clone().invert()).applyQuaternion(Qpaw));
       }
       const A = this.wp(u, new T.Vector3()), Kn = this.wp(m, new T.Vector3());

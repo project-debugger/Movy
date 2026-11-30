@@ -211,7 +211,7 @@ export class NeuralAnimal {
     this.contacts = [1, 1, 1, 1]; this.pawC = this.contacts; this.pawS = [1, 1, 1, 1]; this.prevPawS = [1, 1, 1, 1]; this.pawW = [1, 1, 1, 1]; this.acc = 0; this.lie = 0; this.jumpAt = -10; this.clock = 0;
     this.poseHist = []; this.contactHist = []; // bounding gait: the right legs replay the left legs a few steps later
     this.ground = 0; this.speed = 0;
-    this.locks = [0, 1, 2, 3].map(() => ({ on: false, p: null, w: 0, off: [0, 0, 0] }));
+    this.locks = [0, 1, 2, 3].map(() => ({ on: false, p: null, w: 0, off: [0, 0, 0] })); this.plantYaw = undefined;
     this.world = this.toWorldPose(); this.prevWorld = this.world; this.prev2World = this.world;
     this.tailPts = null; this.mode = 'stand'; this.action = null;
     if (this.proc) { this.proc.planted = false; this.procW = 0; }
@@ -468,13 +468,44 @@ export class NeuralAnimal {
     const G = (j) => [w[j * 3], w[j * 3 + 1], w[j * 3 + 2]], Set3 = (j, v) => { w[j * 3] = v[0]; w[j * 3 + 1] = v[1]; w[j * 3 + 2] = v[2]; };
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], len = (a) => Math.hypot(a[0], a[1], a[2]);
     const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k], maxLag = (globalThis.MOVY_MAXLAG ?? 0.2) * this.scale;
+    // Turning, the network often keeps a paw marked as planted while the body swings round over it (from a stand or
+    // in a reversal: the front legs stood frozen 18-28% of a standing turn, the body pivoting on them, then slid).
+    // A planted paw that falls stepLag behind the network's while the body turns takes a quick step instead: it lifts
+    // on an arc and lands where the network's paw is (~0.2 s), never both of a pair at once
+    const yr = this.plantYaw === undefined ? 0 : Math.abs(Math.atan2(Math.sin(this.yaw - this.plantYaw), Math.cos(this.yaw - this.plantYaw))) / Math.max(dt, 1e-4);
+    this.plantYaw = this.yaw;
+    const stepLag = (this.style.stepLag ?? 0.06) * this.scale, lift = 0.05 * this.scale, dur = 0.2;
+    if (this.pawC === this.contacts) this.pawC = this.contacts.slice();
+    // track width (style.track): trotting and galloping, each paw moves toward (or away from) the body's midline, the
+    // leg re-solved below; walking keeps the network's own width
+    const tk = this.style.track ?? 1, ds = this.speed / Math.max(1e-6, this.scale * this.timeScale), tw = (1 - tk) * clamp((ds - 0.7) / 0.8, 0, 1);
+    if (tw) {
+      const lx = Math.cos(this.yaw), lz = -Math.sin(this.yaw), cx = this.pos[0] * this.scale, cz = this.pos[1] * this.scale;
+      for (const names of chains) {
+        const pw = this.ix[names[3]], lat = (w[pw * 3] - cx) * lx + (w[pw * 3 + 2] - cz) * lz, sh = -lat * tw;
+        for (const n of [names[2], names[3]]) { const j = this.ix[n]; w[j * 3] += lx * sh; w[j * 3 + 2] += lz * sh; }
+      }
+    }
     chains.forEach((names, k) => {
-      const [u, kn, an, pw] = names.map((n) => this.ix[n]), L = this.locks[k], c = this.pawC[k], p = G(pw);
-      if (!L.on && c > 0.5) { L.on = true; L.p = p.slice(); }
-      else if (L.on && c < 0.35) { L.on = false; L.off = sub(L.p, p); }
-      if (L.on) { const dx = p[0] - L.p[0], dz = p[2] - L.p[2], d = Math.hypot(dx, dz); if (d > maxLag) { const f = 1 - maxLag / d; L.p[0] += dx * f; L.p[2] += dz * f; } L.p[1] = p[1]; }
-      else L.p = add(p, L.off);
-      const goal = L.on ? 1 : 0; L.w += (goal - L.w) * (1 - Math.exp(-dt / (L.on ? 0.02 : 0.07)));
+      const [u, kn, an, pw] = names.map((n) => this.ix[n]), L = this.locks[k], p = G(pw);
+      let c = this.pawC[k], up = 0;
+      if (L.re) {
+        // stepping: from where it stood to the network's paw, on an arc; the rig sees it lifted
+        L.re.u = Math.min(1, L.re.u + dt / dur); const e = L.re.u * L.re.u * (3 - 2 * L.re.u);
+        L.p = [lerp(L.re.from[0], p[0], e), p[1], lerp(L.re.from[2], p[2], e)]; up = lift * Math.sin(Math.PI * L.re.u);
+        c = Math.min(c, 1 - Math.sin(Math.PI * L.re.u)); this.pawC[k] = c;
+        if (L.re.u >= 1) { L.re = null; L.p = p.slice(); }
+      } else {
+        if (!L.on && c > 0.5) { L.on = true; L.p = p.slice(); }
+        else if (L.on && c < 0.35) { L.on = false; L.off = sub(L.p, p); }
+        if (L.on) {
+          const dx = p[0] - L.p[0], dz = p[2] - L.p[2], d = Math.hypot(dx, dz), mate = this.locks[k ^ 1];
+          if (d > stepLag && yr > 0.5 && !mate.re && (mate.on || this.pawC[k ^ 1] > 0.5)) L.re = { u: 0, from: L.p.slice() };
+          else { if (d > maxLag) { const f = 1 - maxLag / d; L.p[0] += dx * f; L.p[2] += dz * f; } L.p[1] = p[1]; }
+        }
+        else L.p = add(p, L.off);
+      }
+      const goal = L.on || L.re ? 1 : 0; L.w += (goal - L.w) * (1 - Math.exp(-dt / (L.on ? 0.02 : 0.07)));
       if (L.w < 1e-3 || !L.p) return;
       const A = G(u), Kp = G(kn), An0 = G(an), l1 = len(sub(Kp, A)), l2 = len(sub(An0, Kp)), reach = (l1 + l2) * 0.995;
       let delta = mul(sub(L.p, p), L.w);
@@ -483,6 +514,7 @@ export class NeuralAnimal {
         let lo = 0, hi = 1; for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if (len(sub(add(An0, mul(delta, m)), A)) > reach) hi = m; else lo = m; }
         delta = mul(delta, lo); if (L.on && L.w > 0.5) { L.p[0] = p[0] + delta[0] / L.w; L.p[2] = p[2] + delta[2] / L.w; }
       }
+      if (up) delta[1] += up * L.w;
       const An = add(An0, delta);
       Set3(pw, add(p, delta)); Set3(an, An);
       // re-solve the knee/elbow: keep segment lengths, bend toward where it was
