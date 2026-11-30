@@ -180,6 +180,9 @@ export class NeuralHuman {
       this.rig.shrug = raw ? 1 : bp.shrug; this.rig.twistGain = raw ? 1 : bp.twistGain; this.rig.wrist = raw ? 0.3 : bp.wrist;
     }
     if (this.mm) this.mm.t = 1; // look for the new style's frames at once
+    // the style's arms to crouch with, from its own standing recording (until it has played)
+    this.styleArms = null;
+    if (i) { const st = M.styles[i], c = M.db.meta.clips.find(([s0, , n]) => s0 >= st.start && s0 < st.end && /_ID\./.test(n)); this.styleArms = this.armsInChest(M.pose(c ? c[0] + 30 : st.start, 0, new Float32Array(this.P * 3))); }
   }
   desired() {
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1])), g = this.gait || c.gait;
@@ -348,6 +351,10 @@ export class NeuralHuman {
   }
   crouchDeep(pose, on, dt) {
     this.crouchW = (this.crouchW ?? 0) + ((on ? 1 : 0) - (this.crouchW ?? 0)) * (1 - Math.exp(-dt / 0.2));
+    // a style's arms (folded, raised, on the hips, behind the back...), remembered in the chest's frame while it plays,
+    // so crouching in that style (the crouch itself is the base's recording) keeps them
+    if (this.style && !on && this.moves.tag[this.mm.f] !== CROUCH) this.styleArms = this.armsInChest(pose);
+    else if (!this.style) this.styleArms = null;
     const w = this.crouchW; if (w < 1e-3) return pose;
     const ix = this.ix, P = this.P, out = Float32Array.from(pose), drop = (this.crouchDrop ?? 0.18) * w, th = (this.crouchLean ?? 25) * w * Math.PI / 180;
     const legs = this.legSet || (this.legSet = new Set(['LeftKnee', 'LeftAnkle', 'LeftToe', 'LeftToeEnd', 'RightKnee', 'RightAnkle', 'RightToe', 'RightToeEnd'].map((n) => ix[n])));
@@ -360,6 +367,7 @@ export class NeuralHuman {
       const y = out[j * 3 + 1] - hy, z = out[j * 3 + 2] - hz; // tip forward (+z) about the hips
       out[j * 3 + 1] = hy + y * c - z * sn; out[j * 3 + 2] = hz + z * c + y * sn;
     }
+    if (this.styleArms) { this.armsFromChest(out, this.styleArms, w); return out; }
     // the arms keep hanging from the shoulders instead of tipping forward with the torso (tipped, the hands went down
     // into the thighs)
     for (const S of ['Left', 'Right']) {
@@ -382,8 +390,41 @@ export class NeuralHuman {
         const d = v.map((x, i) => x / vl * (1 - k) + ue[i] / ul * k), dl = Math.hypot(...d) || 1;
         for (let i = 0; i < 3; i++) out[j + i] = out[e + i] + d[i] / dl * vl;
       }
+      // and they swing as the legs step, each arm with the opposite leg (the recorded bent-knee walk carries its hands
+      // nearly still, 7 cm of swing against a walk's 26): up to 12 degrees forward and back about the shoulder (the rig
+      // widens a moving arm's swing further: ~30 cm of hand travel, a little under a walk's 36)
+      const opp = ix[`${S === 'Left' ? 'Right' : 'Left'}Ankle`] * 3, h0 = ix.Hips * 3;
+      const sw = clamp((out[opp + 2] - out[h0 + 2]) / 0.35, -1, 1) * 12 * w * Math.PI / 180, cs = Math.cos(sw), ss = Math.sin(sw);
+      for (const n of ['Elbow', 'Wrist', 'WristEnd']) {
+        const j = ix[`${S}${n}`] * 3, y = out[j + 1] - sy, z = out[j + 2] - sz;
+        out[j + 1] = sy + y * cs + z * ss; out[j + 2] = sz + z * cs - y * ss;
+      }
     }
     return out;
+  }
+  // arm joints (shoulder to hand) as offsets from the upper chest in the chest's own frame (up: chest to neck; left:
+  // collar to collar), and back onto a pose (blended in by w)
+  chestFrame(p) {
+    const ix = this.ix, g = (n) => [p[ix[n] * 3], p[ix[n] * 3 + 1], p[ix[n] * 3 + 2]], nm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+    const c3 = g('Chest3'), nk = g('Neck'), lc = g('LeftCollar'), rc = g('RightCollar'), y = nm([nk[0] - c3[0], nk[1] - c3[1], nk[2] - c3[2]]);
+    let x = [lc[0] - rc[0], lc[1] - rc[1], lc[2] - rc[2]]; const d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; x = nm(x.map((v, i) => v - y[i] * d));
+    const z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+    return { o: g('Chest4'), x, y, z };
+  }
+  armsInChest(p) {
+    const F = this.chestFrame(p), out = {};
+    for (const S of ['Left', 'Right']) for (const n of ['Shoulder', 'Elbow', 'Wrist', 'WristEnd']) {
+      const j = this.ix[`${S}${n}`] * 3, v = [p[j] - F.o[0], p[j + 1] - F.o[1], p[j + 2] - F.o[2]];
+      out[`${S}${n}`] = [F.x, F.y, F.z].map((a) => a[0] * v[0] + a[1] * v[1] + a[2] * v[2]);
+    }
+    return out;
+  }
+  armsFromChest(p, arms, w) {
+    const F = this.chestFrame(p);
+    for (const [n, l] of Object.entries(arms)) {
+      const j = this.ix[n] * 3;
+      for (let i = 0; i < 3; i++) p[j + i] += (F.o[i] + F.x[i] * l[0] + F.y[i] * l[1] + F.z[i] * l[2] - p[j + i]) * w;
+    }
   }
   step(dt) {
     if (this.moves) { this.mmStep(dt); return; }

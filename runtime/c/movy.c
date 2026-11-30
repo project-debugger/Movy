@@ -727,6 +727,7 @@ struct movy_char {
   int axes, style, footLock; double scale, speeds[5], armSwing, hipYawKeep, hipRollKeep, crouchDrop, crouchLean;
   /* movement style (movy_char_set_style; 0: the base): its paces replace speeds[] and the strafe caps */
   int mstyle; double baseSpeeds[5], stSide, stBack, stSideRun, stBackRun, stMaxWalk;
+  int hasStyleArms; double styleArms[8][3]; /* the style's arms in the chest's frame, kept when crouching */
   /* controller */
   movy_input cmd; int act, gait;
   double pos[2], yaw, faceYaw, rootVel[2], speed, speedAvg, clock, acc, prevPos[2], prevYaw, rXZ[2], ryaw, runDir, aimYaw; int hasRunDir;
@@ -790,10 +791,35 @@ static void ch_plantFeet(movy_char *c, float *w, double dt) {
   for (int i = 0; i < 4; i++) if (w[toes[i] * 3 + 1] < 0.004) w[toes[i] * 3 + 1] = 0.004f;
 }
 
+/* arm joints (shoulder to hand, left then right) as offsets from the upper chest in the chest's own frame (up: chest to
+   neck; left: collar to collar), and back onto a pose (blended in by w) */
+static const int ARMJ[8] = {J_LSHOULDER, J_LELBOW, J_LWRIST, J_LWRISTEND, J_RSHOULDER, J_RELBOW, J_RWRIST, J_RWRISTEND};
+static void chest_frame(const movy_db *db, const float *p, double *o, double *x, double *y, double *z) {
+  const int *J = db->J;
+  for (int i = 0; i < 3; i++) { y[i] = (double)p[J[J_NECK] * 3 + i] - p[J[J_CHEST3] * 3 + i]; x[i] = (double)p[J[J_LCOLLAR] * 3 + i] - p[J[J_RCOLLAR] * 3 + i]; o[i] = p[J[J_CHEST4] * 3 + i]; }
+  double l = len3(y[0], y[1], y[2]); if (!(l > 0)) l = 1; for (int i = 0; i < 3; i++) y[i] /= l;
+  const double d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; for (int i = 0; i < 3; i++) x[i] -= y[i] * d;
+  l = len3(x[0], x[1], x[2]); if (!(l > 0)) l = 1; for (int i = 0; i < 3; i++) x[i] /= l;
+  z[0] = x[1] * y[2] - x[2] * y[1]; z[1] = x[2] * y[0] - x[0] * y[2]; z[2] = x[0] * y[1] - x[1] * y[0];
+}
+static void arms_in_chest(const movy_db *db, const float *p, double out[8][3]) {
+  double o[3], x[3], y[3], z[3]; chest_frame(db, p, o, x, y, z);
+  for (int k = 0; k < 8; k++) { const int j = db->J[ARMJ[k]] * 3; const double v[3] = {p[j] - o[0], p[j + 1] - o[1], p[j + 2] - o[2]};
+    out[k][0] = x[0] * v[0] + x[1] * v[1] + x[2] * v[2]; out[k][1] = y[0] * v[0] + y[1] * v[1] + y[2] * v[2]; out[k][2] = z[0] * v[0] + z[1] * v[1] + z[2] * v[2]; }
+}
+static void arms_from_chest(const movy_db *db, float *p, const double arms[8][3], double w) {
+  double o[3], x[3], y[3], z[3]; chest_frame(db, p, o, x, y, z);
+  for (int k = 0; k < 8; k++) { const int j = db->J[ARMJ[k]] * 3;
+    for (int i = 0; i < 3; i++) p[j + i] = (float)(p[j + i] + (o[i] + x[i] * arms[k][0] + y[i] * arms[k][1] + z[i] * arms[k][2] - p[j + i]) * w); }
+}
+
 /* A game's crouch is deeper than the recorded bent-knee walk: the hips sink crouchDrop and the torso tips crouchLean
    about them, eased over ~0.2 s; the arms hang (forward and out a little, nearly straight); the feet stay */
 static void ch_crouchDeep(movy_char *c, float *out, int on, double dt) {
   c->crouchW += ((on ? 1 : 0) - c->crouchW) * (1 - exp(-dt / 0.2));
+  /* a style's arms (folded, raised, on the hips...), remembered while it plays, are kept crouching (the crouch is the base's) */
+  if (c->mstyle && !on && c->db->tag[c->f] != CROUCH) { arms_in_chest(c->db, out, c->styleArms); c->hasStyleArms = 1; }
+  else if (!c->mstyle) c->hasStyleArms = 0;
   const double w = c->crouchW; if (w < 1e-3) return;
   const movy_db *db = c->db; const int *J = db->J, P = db->P;
   const double drop = c->crouchDrop * w, th = c->crouchLean * w * DEG;
@@ -805,6 +831,7 @@ static void ch_crouchDeep(movy_char *c, float *out, int on, double dt) {
     const double y = out[j * 3 + 1] - hy, z = out[j * 3 + 2] - hz;
     out[j * 3 + 1] = (float)(hy + y * co - z * sn); out[j * 3 + 2] = (float)(hz + z * co + y * sn);
   }
+  if (c->hasStyleArms) { arms_from_chest(db, out, (const double (*)[3])c->styleArms, w); return; }
   for (int sd = 0; sd < 2; sd++) {
     const int sh = J[sd ? J_RSHOULDER : J_LSHOULDER] * 3; const double sy = out[sh + 1], sz = out[sh + 2], sx = out[sh];
     const double fa = 18 * w * DEG, oa = 12 * w * DEG * (sd ? -1 : 1), c2 = cos(fa), s2 = sin(fa), c3 = cos(oa), s3 = sin(oa);
@@ -823,6 +850,10 @@ static void ch_crouchDeep(movy_char *c, float *out, int on, double dt) {
       double dl = len3(d[0], d[1], d[2]); if (!(dl > 0)) dl = 1;
       for (int q = 0; q < 3; q++) out[j + q] = (float)(out[e + q] + d[q] / dl * vl);
     }
+    /* and they swing as the legs step, each arm with the opposite leg, up to 12 degrees about the shoulder */
+    { const int opp = J[sd ? J_LANKLE : J_RANKLE] * 3, h0 = J[J_HIPS] * 3;
+      const double sw = clampd(((double)out[opp + 2] - out[h0 + 2]) / 0.35, -1, 1) * 12 * w * PI / 180, cs = cos(sw), ss = sin(sw);
+      for (int i = 0; i < 3; i++) { const int j = ch[i] * 3; const double y = out[j + 1] - sy, z = out[j + 2] - sz; out[j + 1] = (float)(sy + y * cs + z * ss); out[j + 2] = (float)(sz + z * cs - y * ss); } }
   }
 }
 
@@ -1184,6 +1215,13 @@ int movy_char_set_style(movy_char *c, int i) {
     c->stSideRun = st->sideRun > 0 ? st->sideRun : run * 0.6; c->stBackRun = st->backRun > 0 ? st->backRun : run * 0.5; c->stMaxWalk = (walk + run) / 2;
   }
   c->t = 1; /* look for the new style's frames at once */
+  /* the style's arms to crouch with, from its own standing recording (until it has played) */
+  c->hasStyleArms = 0;
+  if (i) {
+    const struct mstyle *st = &c->db->styles[i]; int f0 = st->start;
+    for (int k = 0; k < c->db->nclips; k++) if (c->db->clipStart[k] >= st->start && c->db->clipStart[k] < st->end && strstr(c->db->clipName[k], "_ID.")) { f0 = c->db->clipStart[k] + 30; break; }
+    float tmp[MJ * 3]; db_pose(c->db, f0, 0, tmp); arms_in_chest(c->db, tmp, c->styleArms); c->hasStyleArms = 1;
+  }
   return i;
 }
 int movy_char_get_style(const movy_char *c) { return c ? c->mstyle : 0; }

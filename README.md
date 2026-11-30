@@ -214,6 +214,16 @@ current pose + joint velocities ──────────────┘   
     - the cat: a powerful hind push and shoulder blades that ride up over the back with each step;
     - the bear: a heavy shoulder hump and forearms under its fat;
     - the rabbit: everything in the hind thighs and calves.
+- **Paws on the floor** (wolf, bear): the rig measures each planted paw's real sole height from its skin. Watching only
+  the pads lowest in the flat rest pose, it missed the claws and toes going lowest as the paw tipped. And it tracked
+  through the push-off, when the heel rises, so the next step landed 5 cm deep. The wolf's and bear's hind paws
+  skimmed through the floor mid-swing.
+  - The paw's possible lowest points are now taken at every tilt.
+  - For long-heeled hind paws (`style.soleStep`) the correction follows only the flat stance and eases back between
+    steps.
+  - A lifted paw clears the floor by at least 5% of the hip height.
+
+  Planted hind soles now sit within 2 cm of the floor (was 5), and swinging paws clear it by 4-5 cm.
 - **Species traits from field observation**: foxes and wolves trot single-tracked, their paws placed almost in one line
   under the body (track 0.45 / 0.55 of the dog's width), and cats walk close to it. Bears walk wide and flat on their
   soles (plantigrade hind feet), where the canids and cats walk on their toes.
@@ -275,6 +285,11 @@ current pose + joint velocities ──────────────┘   
   - The base walk's finishing touches are off for a style (arm swing, trunk lean, hip tone, run form, straightened
     wrists), so the style plays as recorded.
   - Planted feet slide no more than in the base motion (0.11-0.21 m/s against 0.12-0.33).
+- **Arms when crouching**: the recorded bent-knee walk carries its hands nearly still (7 cm of swing). Crouch-walking, each
+  arm now swings with the opposite leg, up to 12 degrees about the shoulder (about 35 cm of hand travel, like a walk's).
+  A movement style's arms are kept when crouching in it, the crouch itself being the base's recording: folded, raised,
+  on the hips or behind the back. They are remembered in the chest's own frame while the style plays, and taken from
+  its standing recording until then.
 - **Running form, crouch and jumps against filmed references**: a real runner and sprinter (side view, the same pose
   tracker on both): the trunk now leans 4 degrees further into a jog and 11 into a sprint, and the running arms swing
   wider about their average and further back (the recorded runners' never went behind the body). A game's combat crouch
