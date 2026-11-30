@@ -222,6 +222,17 @@ current pose + joint velocities ──────────────┘   
   hind legs in reversals 9.5% -> 21-24% of the time. The walking footfall pattern is the dog data's for every species,
   which matches the literature for these animals (moderate and large mammals walk with ~25% footfall phase and a duty
   factor around 0.6-0.7; Usherwood & Self Davies 2017, eLife 6:e29495).
+- **Paws lift and are placed, not slid** (all animals): split by cause, a turning paw slid for two reasons.
+  - Dragged (40-70%): the body turned or moved away from a planted paw and the paw was pulled along, often by the
+    straightened leg that could no longer reach it. Now a planted paw that falls 0.75 of maxLag behind, or out of the
+    leg's reach, lifts: late in its stance (the network's contact under 0.8) it lifts off early and follows the network's
+    own swing; earlier it takes a quick step on a 7 cm arc (dog size).
+  - Skimming (30-80% walking): the network's swings can pass within 1-4 cm of the floor. A paw moving over the ground
+    unplanted now clears it by 7 cm (dog size, scaled to the animal), easing in with its speed, so it lifts and lands.
+
+  Paw slide (bench): dog 0.45 -> 0.08, fox 0.32 -> 0.08, cat 0.48 -> 0.17, wolf 0.23 -> 0.14, bear 0.14 -> 0.11; in a
+  walking circle the dog's grounded paws 0.54 -> 0.02 m/s. Legs frozen in turns: 0% for all five (the wolf's reversals
+  were 9.5%, the bear's standing turns 7%). Jerk unchanged (dog +3%).
 - **Muscle groups** (as anatomy has them): each leg segment's muscles are split into the group in front of the bone
   and the group behind it, firing at different moments, so muscles roll from back to front with every stride.
   - In front: the flexors and protractors that swing the leg forward (brachiocephalicus over the shoulder, biceps,
