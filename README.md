@@ -434,6 +434,13 @@ current pose + joint velocities ──────────────┘   
   side-step pace limit applies only to what is left sideways (21 degrees going straight sideways), so a sideways jog
   goes at the jog's pace. Past ~100 degrees (backing away) the hips come back round and the recorded back-pedals take
   over. Web and C runtimes alike (`strafeHips`).
+- **Hands that do not clip (soft body)**: where a hand or forearm presses into the body, the legs or the clothes, the
+  surface gives way around it: after skinning, every body and clothes vertex inside a contact capsule is pushed out to
+  its skin, with a soft 2 cm shoulder so the dent has no crease (the arms and hands themselves never dent). The
+  capsules come from the bones as posed: wrist to past the middle fingertip (the whole hand: a 5.5 cm sphere at the
+  palm had left the fingers poking into the jeans) and elbow to wrist (the forearm brushing the hip). The shadow uses
+  the same shader (it knew neither the muscles nor the dents). The arms are still turned out of the body's capsules
+  first, as before; the dents take the last few centimetres.
 - **Sound** (`runtime/web/sound.js`, Web Audio): real recordings (`assets/sounds/`, CC0 from OpenGameArt, credited in
   NOTICE; AAC with an Ogg Vorbis fallback): on every foot's landing one of five hard-soled steps on stone, never the
   same twice in a row, varied in pitch and level (higher running, softer and duller crouched, low and padded for

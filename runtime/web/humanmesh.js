@@ -176,16 +176,35 @@ export class HumanRig {
       if (!any) continue;
       g.setAttribute('aMuscle', new T.BufferAttribute(attr, 4)); g.setAttribute('aMuscle2', new T.BufferAttribute(attr2, 4)); g.setAttribute('aDent', new T.BufferAttribute(dent, 1));
       const mat = m.material, flex = this.flex, flex2 = this.flex2;
-      // soft body: where a hand presses into the body, legs or clothes, the surface gives way around it (vertices inside
-      // a hand's sphere are pushed out to its surface, after skinning; the arms and hands themselves never dent)
-      const hands = { l: new T.Vector4(0, -100, 0, 0), r: new T.Vector4(0, -100, 0, 0) }; (this.dents ||= []).push({ mesh: m, hands });
-      mat.onBeforeCompile = (sh) => {
-        sh.uniforms.uFlex = { value: flex }; sh.uniforms.uFlex2 = { value: flex2 }; sh.uniforms.uHandL = { value: hands.l }; sh.uniforms.uHandR = { value: hands.r };
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aMuscle;\nattribute vec4 aMuscle2;\nattribute float aDent;\nuniform vec4 uFlex;\nuniform vec4 uFlex2;\nuniform vec4 uHandL;\nuniform vec4 uHandR;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += objectNormal * (dot(aMuscle, uFlex) + dot(aMuscle2, uFlex2));')
-          .replace('#include <skinning_vertex>', '#include <skinning_vertex>\nif (aDent > 0.0) { vec3 dv = transformed - uHandL.xyz; float dl = length(dv); transformed += dv / max(dl, 1e-4) * max(0.0, uHandL.w - dl) * aDent;\n  dv = transformed - uHandR.xyz; dl = length(dv); transformed += dv / max(dl, 1e-4) * max(0.0, uHandR.w - dl) * aDent; }');
+      // soft body: where a hand or forearm presses into the body, legs or clothes, the surface gives way around it
+      // (vertices inside its capsule are pushed out to its surface, after skinning; the arms and hands never dent)
+      // (capsules, pairs of [end a + radius, end b]: left hand, right hand, left forearm, right forearm; the surface is
+      // pushed to a capsule's skin with a soft 2 cm shoulder, so the dent has no crease at its rim)
+      const caps = Array.from({ length: 8 }, () => new T.Vector4(0, -100, 0, 0)); (this.dents ||= []).push({ mesh: m, caps });
+      const patch = (sh) => {
+        sh.uniforms.uFlex = { value: flex }; sh.uniforms.uFlex2 = { value: flex2 }; sh.uniforms.uCaps = { value: caps };
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+attribute vec4 aMuscle;
+attribute vec4 aMuscle2;
+attribute float aDent;
+uniform vec4 uFlex;
+uniform vec4 uFlex2;
+uniform vec4 uCaps[8];
+vec3 dentCap(vec3 p, vec4 a, vec3 b) {
+  vec3 ab = b - a.xyz; float t = clamp(dot(p - a.xyz, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0); vec3 c = a.xyz + ab * t, dv = p - c;
+  float d = length(dv), k = 0.02, h = max(k - abs(d - a.w), 0.0) / k, want = max(d, a.w) + h * h * k * 0.25;
+  return p + dv / max(d, 1e-4) * (want - d);
+}`)
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * (dot(aMuscle, uFlex) + dot(aMuscle2, uFlex2));')
+          .replace('#include <skinning_vertex>', `#include <skinning_vertex>
+if (aDent > 0.0) { vec3 p0 = transformed, p = p0; for (int i = 0; i < 4; i++) p = dentCap(p, uCaps[i * 2], uCaps[i * 2 + 1].xyz); transformed = mix(p0, p, aDent); }`);
       };
-      mat.customProgramCacheKey = () => 'human-muscle-3'; mat.needsUpdate = true; this.muscleMats.push(mat);
+      mat.onBeforeCompile = patch;
+      mat.customProgramCacheKey = () => 'human-muscle-4'; mat.needsUpdate = true; this.muscleMats.push(mat);
+      // the shadow: drawn with its own depth material, which knew neither the muscles nor the dents
+      const depth = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking }), dist = new T.MeshDistanceMaterial();
+      for (const dm of [depth, dist]) { dm.onBeforeCompile = patch; dm.customProgramCacheKey = () => 'human-shadow-4'; }
+      m.customDepthMaterial = depth; m.customDistanceMaterial = dist;
     }
   }
   // The body's volume, for keeping the hands out of it: capsules along the torso (pelvis to neck) and each thigh, their
@@ -549,17 +568,33 @@ export class HumanRig {
     { const aq = (this.armQ ||= {}), mx = (18 * Math.PI / 180) * (look?.dt ?? 1 / 60) * 60;
       for (const n of ['foot_l', 'ball_l', 'foot_r', 'ball_r']) { if (aq[n]) { aq[n].rotateTowards(qW[n], mx); qW[n].copy(aq[n]); } else aq[n] = qW[n].clone(); } }
     this.fingers(W, look, grip);
-    // hand spheres for the soft body (each mesh's own space; radius ~ a hand's half-thickness and then some)
-    if (this.dents && this.handPts) for (const { mesh, hands } of this.dents) {
-      mesh.updateMatrixWorld(); const inv = this.m4 || (this.m4 = new T.Matrix4()); inv.copy(mesh.matrixWorld).invert();
-      for (const sd of ['l', 'r']) { const p = this.handPts[sd]; if (!p) continue; const lp = t[0].copy(p).applyMatrix4(inv); hands[sd].set(lp.x, lp.y, lp.z, 0.055); }
-    }
     // world -> local, parents first; fingers keep their relaxed curl
     for (const n of this.order) {
       const bone = b[n], p = bone.parent && bone.parent.isBone ? qW[bone.parent.name] : null;
       if (this.curl[n]) { qW[n].copy(p).multiply(this.curl[n]); bone.quaternion.copy(this.curl[n]); continue; }
       if (!(n in this.standQ) && !(n in this.restQ) && n !== 'Root') { qW[n].copy(p || qW.Root); bone.quaternion.identity(); continue; }
       bone.quaternion.copy(p ? this.q1.copy(p).invert().multiply(qW[n]) : qW[n]);
+    }
+    this.updateDents();
+  }
+  // The soft body's contact shapes, from the bones as posed: per arm a capsule from the wrist to past the middle
+  // fingertip (the whole hand, fingers included: a sphere at the palm left the fingers poking into the jeans) and one
+  // from the elbow to the wrist (the forearm brushing the hip), each mesh's own space
+  updateDents() {
+    if (!this.dents) return;
+    const T = this.T, b = this.b, W = (n, out) => (b[n] ? b[n].getWorldPosition(out) : null), v = this.dv || (this.dv = Array.from({ length: 5 }, () => new T.Vector3()));
+    const root = b.Root || Object.values(b)[0]; root?.updateMatrixWorld(true);
+    for (const { mesh, caps } of this.dents) {
+      mesh.updateMatrixWorld(); const inv = this.m4 || (this.m4 = new T.Matrix4()); inv.copy(mesh.matrixWorld).invert();
+      ['l', 'r'].forEach((sd, k) => {
+        const el = W(`lowerarm_${sd}`, v[0]), wr = W(`hand_${sd}`, v[1]), m2 = W(`middle_02_${sd}`, v[2]), m3 = W(`middle_03_${sd}`, v[3]);
+        if (!el || !wr) return;
+        const tip = m3 && m2 ? v[4].copy(m3).sub(m2).multiplyScalar(1.1).add(m3) : v[4].copy(wr).sub(el).normalize().multiplyScalar(0.17).add(wr);
+        for (const p of [el, wr, tip]) p.applyMatrix4(inv);
+        // (radii: a hand's half-thickness and a little; a forearm's)
+        caps[k * 2].set(wr.x, wr.y, wr.z, 0.04); caps[k * 2 + 1].set(tip.x, tip.y, tip.z, 0);
+        caps[4 + k * 2].set(el.x, el.y, el.z, 0.042); caps[4 + k * 2 + 1].set(wr.x, wr.y, wr.z, 0);
+      });
     }
   }
 }
