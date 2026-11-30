@@ -21,7 +21,7 @@ $(SHARED): movy.c movy.h
 	$(CC) $(CFLAGS) -fPIC -fvisibility=hidden $(SHFLAGS) movy.c -o $@ -lm
 
 movy_walk: examples/walk.c libmovy.a
-	$(CC) $(CFLAGS) examples/walk.c libmovy.a -o $@ -lm
+	$(CC) $(CFLAGS) -I. examples/walk.c libmovy.a -o $@ -lm
 
 movy_test: tests/test_movy.c movy.c movy.h
 	$(CC) $(CFLAGS) tests/test_movy.c movy.c -o $@ -lm

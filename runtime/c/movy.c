@@ -33,6 +33,12 @@ const char *movy_version(void) { return MOVY_VERSION; }
 static double clampd(double x, double a, double b) { return x < a ? a : x > b ? b : x; }
 static double lerpd(double a, double b, double t) { return a + (b - a) * t; }
 static double wrapA(double a) { return atan2(sin(a), cos(a)); }
+/* strafing as action games do it: the hips and legs turn toward the travel (85%, at most 69 degrees) and run a forward
+   stride, the chest and head twisting back to face; past ~100 degrees the back-pedals take over (humannet.js strafeHips) */
+static double strafeHips(double off) {
+  const double a = fabs(off), fw = clampd((2.0 - a) / 0.3, 0, 1) * clampd(a / 0.15, 0, 1);
+  return (off > 0 ? 1.0 : off < 0 ? -1.0 : 0.0) * fmin(0.85 * a, 1.2) * fw;
+}
 static double len3(double x, double y, double z) { return sqrt(x * x + y * y + z * z); }
 static char *mstrdup(const char *s) { const size_t n = strlen(s) + 1; char *d = (char *)malloc(n); if (d) memcpy(d, s, n); return d; }
 
@@ -908,7 +914,8 @@ static desired_t ch_desired(movy_char *c) {
   double sp = g == MOVY_WALK || g == MOVY_CROUCH ? fmax(c->mstyle ? 0 : c->speeds[MOVY_CROUCH], gs * fmax(0.7, mag)) : gs * (mag > 0.6 ? 1 : 0.6);
   double dir = atan2(mvx, mvz);
   if (hasFace) {
-    const double off = fabs(wrapA(dir - face)), k = clampd((off - 0.5) / 0.7, 0, 1), back = clampd((off - 2.0) / 0.6, 0, 1);
+    /* the side and back steps' pace applies to what the hips' turn toward the travel leaves sideways (strafeHips) */
+    const double off0 = wrapA(dir - face), off = fabs(off0) - fabs(strafeHips(off0)), k = clampd((off - 0.5) / 0.7, 0, 1), back = clampd((fabs(off0) - 2.0) / 0.6, 0, 1);
     const double cap = c->mstyle ? lerpd(fast ? c->stSideRun : c->stSide, fast ? c->stBackRun : c->stBack, back) : lerpd(fast ? 1.6 : 1.0, fast ? 1.25 : 0.85, back);
     sp = lerpd(sp, fmin(sp, cap), k);
   }
@@ -917,7 +924,7 @@ static desired_t ch_desired(movy_char *c) {
     dir = cur + clampd(d, -mx, mx); c->runDir = dir; c->hasRunDir = 1;
   } else c->hasRunDir = 0;
   double yaw = hasFace ? face : dir; c->aimYaw = 0;
-  if (hasFace) { const double off = wrapA(dir - face), w = clampd((1.25 - fabs(off)) / 0.35, 0, 1) * clampd(fabs(off) / 0.15, 0, 1); yaw = face + off * 0.7 * w; c->aimYaw = -off * 0.7 * w; }
+  if (hasFace) { const double h = strafeHips(wrapA(dir - face)); yaw = face + h; c->aimYaw = -h; }
   r.v[0] = sin(dir) * sp; r.v[1] = cos(dir) * sp; r.yaw = yaw; r.moving = 1;
   return r;
 }
