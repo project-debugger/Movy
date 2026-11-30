@@ -31,10 +31,10 @@ const HEAD_LIMIT = { yaw: 40, up: 30, down: 50, roll: 10 }, NECK_LIMIT = { yaw: 
 //   their paws almost in one line under the body), hindPlant (0-1 how flat a planted hind foot lies: bears walk flat on
 //   their soles, plantigrade; dogs and cats on their toes, the heel up),
 //   soleStep (long-heeled hind paws: sole height tracked only through the flat stance), stepTurn (turn rate, rad/s, above which a
-//   planted paw left behind takes a step: lower for slow, heavy turners)
+//   planted paw stuck behind takes a quick step: lower for slow, heavy turners; the dog and fox only in sharp pivots)
 export const ANIMAL_MODELS = {
   dog: {
-    name: 'Dog', file: 'dog.glb', hips: 0.40, muscleType: 'canid',
+    name: 'Dog', file: 'dog.glb', hips: 0.40, muscleType: 'canid', style: { stepTurn: 1.5 },
     credit: { title: 'Animated Dog, Shiba Inu', author: 'quander', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/9abfce885a834399b2c3ccaed51cd474' },
     rig: {
       root: 'COG_jnt.5_03', pelvis: 'pelvis_jnt.6_04', spine: ['spine_1_jnt.35_033', 'spine_2_jnt.36_034', 'chest_jnt.37_035'],
@@ -60,7 +60,7 @@ export const ANIMAL_MODELS = {
     },
   },
   fox: {
-    name: 'Fox', file: 'fox.glb', hips: 0.36, muscleType: 'canid', style: { cadence: 1.08, scapula: 0.6, track: 0.45, tail: { hz: [5, 2], damping: 0.45 } },
+    name: 'Fox', file: 'fox.glb', hips: 0.36, muscleType: 'canid', style: { cadence: 1.08, scapula: 0.6, track: 0.45, stepTurn: 1.5, tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Fox', author: 'alexanders823', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/4e37c303f8a241aaa2511bd9f3019273' },
     rig: {
       root: 'Fox__01', pelvis: 'Fox_ Pelvis_02', spine: ['Fox_ Spine_011', 'Fox_ Spine1_012'],
@@ -74,7 +74,7 @@ export const ANIMAL_MODELS = {
     },
   },
   cat: {
-    name: 'Cat', file: 'cat.glb', hips: 0.25, muscleType: 'felid', style: { cadence: 1.1, track: 0.65 },
+    name: 'Cat', file: 'cat.glb', hips: 0.25, muscleType: 'felid', style: { cadence: 1.1, track: 0.65, stepTurn: 0.5 },
     credit: { title: 'Cat - Walking', author: 'pamoan10', license: 'CC BY-NC 4.0', url: 'https://sketchfab.com/3d-models/827aa2c7951747599629700703050673' },
     rig: {
       root: 'CATRigHub001_01', pelvis: 'CATRigHub001_01', spine: ['CATRigSpine1_010', 'CATRigSpine7_011', 'CATRigSpine8_012', 'CATRigSpine4_013', 'CATRigSpine5_014', 'CATRigHub002_015'],

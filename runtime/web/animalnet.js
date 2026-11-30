@@ -508,13 +508,18 @@ export class NeuralAnimal {
         L.re.u = Math.min(1, L.re.u + dt / dur); const e = L.re.u * L.re.u * (3 - 2 * L.re.u);
         L.p = [lerp(L.re.from[0], p[0], e), p[1], lerp(L.re.from[2], p[2], e)]; up = lift * Math.sin(Math.PI * L.re.u);
         c = Math.min(c, 1 - Math.sin(Math.PI * L.re.u)); this.pawC[k] = c;
-        if (L.re.u >= 1) { L.re = null; L.p = p.slice(); }
+        if (L.re.u >= 1) { L.re = null; L.p = p.slice(); L.since = 0; }
       } else {
-        if (!L.on && c > 0.5) { L.on = true; L.p = p.slice(); }
+        if (!L.on && c > 0.5) { L.on = true; L.p = p.slice(); L.since = 0; }
         else if (L.on && c < 0.35) { L.on = false; L.off = sub(L.p, p); }
         if (L.on) {
+          L.since = (L.since || 0) + dt;
           const dx = p[0] - L.p[0], dz = p[2] - L.p[2], d = Math.hypot(dx, dz), mate = this.locks[k ^ 1];
-          if (d > stepLag && yr > (this.style.stepTurn ?? 0.5) && !mate.re && (mate.on || this.pawC[k ^ 1] > 0.5)) L.re = { u: 0, from: L.p.slice() };
+          // (only a paw that is stuck: planted over half a second while the body turns, or left far behind; firing on
+          // every lag, it added ~one step to every one of the network's own in a turn and the dog hopped about)
+          const stuck = (L.since > 0.5 && d > stepLag) || d > 2.5 * stepLag;
+          // (style.stepTurn: species whose network legs can stall in a turn - the dog's own turning steps are the data's)
+          if (stuck && this.style.stepTurn !== undefined && yr > this.style.stepTurn && !mate.re && (mate.on || this.pawC[k ^ 1] > 0.5)) L.re = { u: 0, from: L.p.slice() };
           else { if (d > maxLag) { const f = 1 - maxLag / d; L.p[0] += dx * f; L.p[2] += dz * f; } L.p[1] = p[1]; }
         }
         else L.p = add(p, L.off);
