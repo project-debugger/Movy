@@ -56,9 +56,11 @@ and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up
 |---|---|
 | `models/Movy-Animals.gguf` | The animal model: 0.32 M weights (int8 experts, float16 rest) + metadata in one 0.34 MB [GGUF](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) file |
 | `models/Movy-Humans.gguf` | The human model: 0.52 M weights, same format, 0.55 MB |
+| `models/Movy-Dog-Moves.gguf` | The animals' motion database for motion matching: 26.5 minutes of real recorded dog standing, walking, trotting, cantering, galloping and turning (the MANN dog motion capture, locomotion only), 30 Hz pose + 60 Hz root and contacts, compressed, 2.4 MB |
 | `models/Movy-Moves.gguf` | The human's motion database for motion matching: 8.6 minutes of real recorded walking, turning, running, stopping, side and back steps, standing, jumping and crouching (CMU and 100STYLE motion capture, retargeted), 16-bit, 5.5 MB |
 | `models/styles/` | 100 movement styles (100STYLE, CC BY 4.0): one file each, 140–260 kB (19 MB in all), with `index.json` listing them with descriptions. Each holds the style's idle, walks and runs in every direction, and transitions, about two minutes stored at 30 fps and rebuilt to 60 on load (0.1 mm mean error), delta-coded and zlib-compressed |
 | `runtime/web/motionmatch.js` | `MotionDB`: motion matching over that database (search features, mirrored copies, a 0.5 ms brute-force search, inertialized blends) |
+| `runtime/web/dogmatch.js` | `DogMotionDB`: motion matching for the four-legged animals over that database (four paws, hips and the next second of travel as search features, mirrored copies, a block-bounded search of ~1 ms) |
 | `runtime/web/animalnet.js` | `DogNet` (the network, shared by both models: WebAssembly SIMD with a plain-JS fallback) and `NeuralAnimal` (controller: input → path → network → pose, paw planting, actions) |
 | `runtime/web/humannet.js` | `NeuralHuman`: the biped controller (walk / run / sprint, runs that start off a planted foot, facing separate from travel for strafing, smooth stops, root motion kept honest by the planted feet, heel-and-ball foot planting with soft two-bone IK and quick re-steps in sharp turns, idle breathing / sway / weight shifts / glances, the head leading turns) and, without a character file, a clothed body built from shapes |
 | `runtime/web/humanmesh.js` | Poses the realistic human character (53-bone skeleton) from the network's 28 joints: spine, head and feet turn as the network's do relative to its standing pose, two-bone leg IK pins the ball of the foot where the network's is, elbows bend in the network's arm plane, fingers (3 joints each, thumbs too) rest in a relaxed curl, close loosely as it runs, trail the hand's swing like real ones and each drift on their own a little; biceps swell with elbow bend and forearms with grip (skin and sleeves alike), quadriceps tense while a leg carries the body on a bent knee and calves on push-off and landing (through the jeans) |
@@ -197,6 +199,20 @@ current pose + joint velocities ──────────────┘   
   0.52, wolf 0.41, bear 0.35 (before: 0.75, 0.54, 0.45, 0.37). The fox's shoulder blades also move with its front
   legs now (60% of the dog's swing); they were left out of its rig map.
 
+- **Real recorded dog motion (motion matching)** (dog, wolf, fox, cat, bear): moving and turning now play back the real
+  dog motion capture the network learned from, the way the human plays back real human motion. Ten times a second the
+  matcher (`runtime/web/dogmatch.js`) looks through 26.5 minutes of recorded standing, walking, trotting, cantering,
+  galloping and turning (and their mirror images) for the moment whose four paws, hips and next second of travel best
+  fit the animal's current step and where it is steered, and plays on from there, each move blended away over ~0.1 s.
+  The network still plays lying down, sitting, leaping and rearing up, handing over both ways; the rabbit keeps its own
+  hopping gait. `?animals=net` in the demo shows the network instead.
+  - Turning on the spot the dog takes the real dog's turning steps: 39 steps in 10 s of standing turns against the
+    network's 16, the paws stepping round as the body turns.
+  - Paw slide: dog 0.13 -> 0.08, bear 0.11 -> 0.10; a 90-degree turn at a run 0.95 -> 0.78 s. No frozen legs. The
+    recorded motion is crisper than the network's averaged poses (jerk +20-25%); stops take a little longer (0.66 ->
+    0.95 s for the dog), as the recordings' own stops do.
+  - The leg reach into turns (below) is the network's only: the recorded steps already turn as a real dog's do.
+  - Search: ~1 ms (median 0.9 ms, at most ~2.4 ms on a desktop) over 95k frames, ten times a second.
 - **Turning on the spot** (all animals): the network often keeps a paw marked as planted while the body swings round over
   it. Starting a turn from a stand, the front legs stood frozen 18-28% of the time (dog 25%, bear 28%) while the body
   pivoted on them, then slid. A planted paw that is stuck while the body turns now takes a quick step: it lifts on an

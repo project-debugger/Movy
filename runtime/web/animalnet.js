@@ -6,6 +6,8 @@
 // (larger animals step more slowly, as in nature). Bodies are smooth primitives placed on the joints.
 import { SPECIES } from './animals.js';
 import { RabbitGait } from './rabbitgait.js';
+import { DOG_D, DOG_HORIZON, dogQuery } from './dogmatch.js';
+import { decay } from './motionmatch.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -129,13 +131,16 @@ const DOG_SPEED = { walk: 0.9, run: 2.0, sprint: 3.6, crouch: 0.6 }; // m/s in t
 const DOG_HIP = 0.469;
 
 export class NeuralAnimal {
-  constructor(THREE, scene, key, net, model = null) {
+  // opts.moves: a DogMotionDB (dogmatch.js): moving and turning then play back real recorded dog motion (motion
+  // matching); the network plays the actions (lying down, sitting, leaping, rearing up) and hands over both ways
+  constructor(THREE, scene, key, net, model = null, opts = {}) {
     this.THREE = THREE; this.key = key; this.sp = SPECIES[key]; this.net = net; this.model = model; const m = net.meta;
     this.names = m.points; this.parents = m.parents; this.rest = m.rest_lengths; this.P = this.names.length;
     this.ix = Object.fromEntries(this.names.map((n, i) => [n, i]));
     const sp = this.sp;
     this.scale = (model ? model.hips : sp.hip) / DOG_HIP; this.size = model ? model.hips * 1.05 : Math.max(sp.hip, sp.sh); this.timeScale = 1 / Math.sqrt(this.scale);
     this.style = model?.cfg.style || {}; this.timeScale *= this.style.cadence || 1; // per-species step rate on top of size
+    const mv = opts.moves; this.moves = mv && !this.style.bound && this.style.gait !== 'rabbit' && mv.names.length === m.points.length && mv.names.every((n, i) => n === m.points[i]) ? mv : null;
     // per-bone length factors: legs, body, neck/head, tail follow the species proportions
     const dogFront = 0.152 + 0.178 + 0.072, dogHind = 0.16 + 0.18 + 0.108;
     const legF = (sp.front[0] + sp.front[1] + sp.front[2]) / (this.scale * dogFront), legH = (sp.hind[0] + sp.hind[1] + sp.hind[2]) / (this.scale * dogHind);
@@ -213,7 +218,7 @@ export class NeuralAnimal {
     this.ground = 0; this.speed = 0;
     this.locks = [0, 1, 2, 3].map(() => ({ on: false, p: null, w: 0, off: [0, 0, 0] })); this.plantYaw = undefined;
     this.world = this.toWorldPose(); this.prevWorld = this.world; this.prev2World = this.world;
-    this.tailPts = null; this.mode = 'stand'; this.action = null;
+    this.tailPts = null; this.mode = 'stand'; this.action = null; this.mm = null; this.mmActive = false;
     if (this.proc) { this.proc.planted = false; this.procW = 0; }
   }
   teleport(x, z, yaw) { this.reset(x / this.scale, z / this.scale, yaw); }
@@ -313,6 +318,9 @@ export class NeuralAnimal {
       else { dv = [dv[0] + Math.cos(this.yaw) * 2.0 * k, dv[1] - Math.sin(this.yaw) * 2.0 * k]; }
     }
     this.lieS += (this.lie - this.lieS) * (1 - Math.exp(-dt * 2.5));
+    // moving and turning: real recorded dog motion (motion matching), unless an action is playing or about to
+    if (this.moves && this.lie < 0.5 && this.lieS < 0.04 && !(sinceJump > -0.1 && sinceJump < 1.1) && !(sinceRear > -0.7 && sinceRear < 1.9)) { this.mmStep(dt, des, labelsAt); return; }
+    this.mmActive = false;
     // ---- desired path (critically damped spring from the current root velocity)
     const want = [], hl = RESPONSE.pathHalfLife; // player's path: critically damped spring toward the command
     { let px = this.pos[0], pz = this.pos[1], vx = this.rootVel[0], vz = this.rootVel[1], ax = 0, az = 0, y = this.yaw;
@@ -429,6 +437,86 @@ export class NeuralAnimal {
     this.world = out;
     this.pawC = this.pawC.map((c, i) => c + (this.proc.contacts[i] - c) * k);
   }
+  // ---------------------------------------------------------------- motion matching (real recorded dog motion)
+  // one 60 Hz step (in the animal's own clock): the player's path is a "simulation" point on a spring toward the wanted
+  // velocity and facing; the animal plays its recording, moves to a better-matching recorded moment when one is found
+  // (ten searches a second, at once when the input changes sharply), the move blended away over ~0.1 s, and is pulled
+  // gently toward the simulation so it answers the stick without drifting from it
+  mmStep(dt, des, labelsAt) {
+    const M = this.moves, P = this.P;
+    let mm = this.mm;
+    if (!mm) mm = this.mm = { f: M.standFrame, mir: 0, t: 1, off: new Float32Array(P * 3), offV: new Float32Array(P * 3), out: null, outV: new Float32Array(P * 3),
+      q: new Float32Array(DOG_D), lastV: [0, 0], lastYaw: this.yaw, tmp: new Float32Array(P * 3), tmp2: new Float32Array(P * 3), hl: 0.1, lastSwitch: -1, sim: null };
+    if (!this.mmActive) {
+      // (re)entering, at the start or after an action: carry on from the pose the body has now
+      mm.sim = { x: this.pos[0], z: this.pos[1], vx: this.rootVel[0], vz: this.rootVel[1], ax: 0, az: 0, yaw: this.yaw };
+      mm.out = this.pose.slice(); mm.outV.fill(0); mm.t = 1; mm.enter = true; this.mmActive = true;
+    }
+    const sim = mm.sim;
+    const springV = (st, tv, hl, h) => { const om = 2 / hl, e = Math.exp(-om * h), jx = st.vx - tv[0], jz = st.vz - tv[1], j1x = st.ax + jx * om, j1z = st.az + jz * om;
+      st.vx = e * (jx + j1x * h) + tv[0]; st.vz = e * (jz + j1z * h) + tv[1]; st.ax = e * (st.ax - j1x * om * h); st.az = e * (st.az - j1z * om * h); };
+    const hl = des.moving ? 0.25 : 0.3, yawK = (h) => 1 - Math.exp(-h * 5);
+    springV(sim, des.v, hl, dt); sim.x += sim.vx * dt; sim.z += sim.vz * dt; sim.yaw = wrapA(sim.yaw + wrapA(des.yaw - sim.yaw) * yawK(dt));
+    { const dx = sim.x - this.pos[0], dz = sim.z - this.pos[1], d = Math.hypot(dx, dz), mx = 0.3; if (d > mx) { sim.x = this.pos[0] + dx / d * mx; sim.z = this.pos[1] + dz / d * mx; } }
+    // the wanted path from the simulation, 1/3, 2/3 and 1 s ahead (and the network's future, for a hand-over)
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), path = [], fut = [], st = { ...sim };
+    for (let h = 1; h <= 60; h++) {
+      springV(st, des.v, hl, 1 / 60); st.x += st.vx / 60; st.z += st.vz / 60; st.yaw = wrapA(st.yaw + wrapA(des.yaw - st.yaw) * yawK(1 / 60));
+      if (DOG_HORIZON.includes(h)) { const px = st.x - this.pos[0], pz = st.z - this.pos[1]; path.push({ x: c * px - s * pz, z: s * px + c * pz, yaw: wrapA(st.yaw - this.yaw) }); }
+      if (h % 10 === 0) fut.push({ x: st.x, z: st.z, dx: Math.sin(st.yaw), dz: Math.cos(st.yaw), vx: st.vx, vz: st.vz });
+    }
+    // search
+    mm.t += dt;
+    const sharp = Math.hypot(des.v[0] - mm.lastV[0], des.v[1] - mm.lastV[1]) > 0.35 || Math.abs(wrapA(des.yaw - mm.lastYaw)) > 0.35;
+    if (mm.enter || mm.t >= 0.1 || mm.f >= M.clipEnd[mm.f] - 1 || sharp) {
+      mm.t = 0; mm.lastV = des.v.slice(); mm.lastYaw = des.yaw;
+      const q = dogQuery(this.pose, this.vel, this.ix, path, mm.q), sp = Math.hypot(des.v[0], des.v[1]);
+      // (never frames about to go much faster than asked: the first strides of a gallop fit a walk or a stand well)
+      const maxFut = !des.moving ? 0.7 : sp > 3 ? Infinity : sp * 1.4 + 0.3;
+      let [bf, bm, bc] = M.search(q, mm.enter ? null : [mm.f, mm.mir], maxFut);
+      if (bf < 0) [bf, bm, bc] = M.search(q, mm.enter ? null : [mm.f, mm.mir]);
+      const cur = !mm.enter && M.ok[mm.f] && M.futMax[mm.f] <= maxFut ? M.costOf(q, mm.f, mm.mir) : Infinity;
+      if (bf >= 0 && (cur === Infinity || (bc < cur * 0.85 - 0.05 && this.clock - mm.lastSwitch >= 0.2))) {
+        mm.lastSwitch = this.clock;
+        // inertialization: the old pose's offset from the new one, and its velocity, decay on a critically damped spring
+        const nw = M.pose(bf, bm, mm.tmp), nx = M.pose(Math.min(bf + 1, M.clipEnd[bf]), bm, mm.tmp2);
+        for (let i = 0; i < P * 3; i++) { mm.off[i] = mm.out[i] - nw[i]; mm.offV[i] = mm.outV[i] - (nx[i] - nw[i]) * 60; }
+        mm.hl = mm.enter ? 0.18 : 0.1; mm.f = bf; mm.mir = bm;
+      }
+      mm.enter = false;
+    }
+    // play on: the recording's root motion, pulled toward the simulation (position half-life ~0.2 s, facing ~0.15 s)
+    const [dx, dz, dy] = M.rootDelta(mm.f, mm.mir), oldPos = this.pos.slice(), oldYaw = this.yaw, oldPose = this.pose;
+    this.pos[0] += c * dx + s * dz; this.pos[1] += -s * dx + c * dz; this.yaw = wrapA(this.yaw + dy);
+    const kp = 1 - Math.exp(-dt / 0.2), ky = 1 - Math.exp(-dt / 0.15);
+    this.pos[0] += (sim.x - this.pos[0]) * kp; this.pos[1] += (sim.z - this.pos[1]) * kp; this.yaw = wrapA(this.yaw + wrapA(sim.yaw - this.yaw) * ky);
+    if (mm.f < M.clipEnd[mm.f]) mm.f++;
+    const base = M.pose(mm.f, mm.mir, mm.tmp), out = new Float32Array(P * 3);
+    for (let i = 0; i < P * 3; i++) { const [x, v] = decay(mm.off[i], mm.offV[i], mm.hl, dt); mm.off[i] = x; mm.offV[i] = v; out[i] = base[i] + x; }
+    for (let j = 1; j < P; j++) {
+      const p = this.parents[j], L = this.rest[j], ax = out[j * 3] - out[p * 3], ay = out[j * 3 + 1] - out[p * 3 + 1], az = out[j * 3 + 2] - out[p * 3 + 2], d = Math.hypot(ax, ay, az);
+      if (d > 1e-6) { out[j * 3] = out[p * 3] + ax / d * L; out[j * 3 + 1] = out[p * 3 + 1] + ay / d * L; out[j * 3 + 2] = out[p * 3 + 2] + az / d * L; }
+    }
+    for (let i = 0; i < P * 3; i++) mm.outV[i] = (out[i] - mm.out[i]) / dt;
+    mm.out = out;
+    // joint velocities as the network has them (world motion in the new body frame), for the network's hand-over
+    const pw = this.toWorldPoseRaw(oldPose, oldPos, oldYaw), nw = this.toWorldPoseRaw(out, this.pos, this.yaw), c1 = Math.cos(this.yaw), s1 = Math.sin(this.yaw), vel = new Float32Array(P * 3);
+    for (let j = 0; j < P; j++) { const vx = (nw[j * 3] - pw[j * 3]) / dt, vz = (nw[j * 3 + 2] - pw[j * 3 + 2]) / dt; vel[j * 3] = c1 * vx - s1 * vz; vel[j * 3 + 1] = (nw[j * 3 + 1] - pw[j * 3 + 1]) / dt; vel[j * 3 + 2] = s1 * vx + c1 * vz; }
+    this.pose = out; this.vel = vel;
+    // contacts: the recording's, softened over +-3 frames (on/off flags; the network's rise and fall over a few frames,
+    // and the paw planting and the rig's sole roll are tuned to that)
+    { const cs = [0, 0, 0, 0]; let n = 0; const c0 = M.db.meta.clips[M.clipOf[mm.f]][0], e0 = M.clipEnd[mm.f];
+      for (let k = -3; k <= 3; k++) { const g = Math.min(e0, Math.max(c0, mm.f + k)), cc = M.contacts(g, mm.mir); for (let i = 0; i < 4; i++) cs[i] += cc[i]; n++; }
+      this.contacts = cs.map((v) => v / n); this.pawC = this.contacts; }
+    for (let k = 0; k < 4; k++) { const cc = clamp(this.pawC[k], 0, 1), up = cc > this.pawS[k]; this.pawS[k] += (cc - this.pawS[k]) * (1 - Math.exp(-dt / (up ? 0.025 : 0.045))); }
+    const wvx = (this.pos[0] - oldPos[0]) / dt, wvz = (this.pos[1] - oldPos[1]) / dt;
+    this.rootVel = [wvx, wvz]; this.future = fut;
+    this.hist.push({ x: this.pos[0], z: this.pos[1], yaw: this.yaw, vx: wvx, vz: wvz, lab: labelsAt(0) }); if (this.hist.length > 61) this.hist.shift();
+    this.stillW = (this.stillW ?? 0) + ((des.moving ? 0 : 1) - (this.stillW ?? 0)) * (1 - Math.exp(-dt / 0.15));
+    this.speed = Math.hypot(wvx, wvz) * this.timeScale * this.scale;
+    this.world = this.plantPaws(this.toWorldPose(), dt / this.timeScale);
+    if (this.proc) this.procPose(dt / this.timeScale);
+  }
   toWorldPoseRaw(pose, pos, yaw) {
     const c = Math.cos(yaw), s = Math.sin(yaw), out = new Float32Array(this.P * 3);
     for (let j = 0; j < this.P; j++) { const x = pose[j * 3], z = pose[j * 3 + 2]; out[j * 3] = pos[0] + c * x + s * z; out[j * 3 + 1] = pose[j * 3 + 1]; out[j * 3 + 2] = pos[1] - s * x + c * z; }
@@ -491,8 +579,9 @@ export class NeuralAnimal {
     this.plantYaw = this.yaw;
     // turn foot placement: a swinging paw aims for where it belongs once the body has turned on (yaw rate x turnLead),
     // so it reaches out into the turn and lands there; the network's own swings march in place under a pivoting body
+    // (not with motion matching: the recorded steps already turn as a real dog's do)
     const turnLead = this.style.turnLead ?? 0.2, cxw = this.pos[0] * this.scale, czw = this.pos[1] * this.scale;
-    const dl = clamp(yrs * turnLead, -0.45, 0.45), cdl = Math.cos(dl), sdl = Math.sin(dl);
+    const dl = this.mmActive ? 0 : clamp(yrs * turnLead, -0.45, 0.45), cdl = Math.cos(dl), sdl = Math.sin(dl);
     const stepLag = (this.style.stepLag ?? 0.06) * this.scale, lift = 0.07 * this.scale, dur = 0.2, dragLag = 0.75 * maxLag;
     const swingClear = (this.style.swingClear ?? 0.07) * this.scale, pawR = this.model ? this.model.pawR : 0.012 * this.scale;
     if (this.pawC === this.contacts) this.pawC = this.contacts.slice();

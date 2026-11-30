@@ -1,5 +1,6 @@
 Movy
-Code: Apache License 2.0 (LICENSE). Model weights (MODEL_LICENSE): animals (models/Movy-Animals.gguf) CC BY-NC 4.0,
+Code: Apache License 2.0 (LICENSE). Model weights (MODEL_LICENSE): animals (models/Movy-Animals.gguf) and the dog motion database
+(models/Movy-Dog-Moves.gguf) CC BY-NC 4.0,
 humans (models/Movy-Humans.gguf) CC BY 4.0.
 
 ---------------------------------------------------------------------------------------------------
@@ -9,7 +10,10 @@ Training data (the model weights are derived from it)
   He Zhang, Sebastian Starke, Taku Komura, Jun Saito. SIGGRAPH 2018.
   https://github.com/sebastianstarke/AI4Animation
   Licence: CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/)
-  Not redistributed here. training/dogdata.py names the download.
+  The raw data is not redistributed here (training/dogdata.py names the download). models/Movy-Dog-Moves.gguf
+  (built by training/build_dog_moves.py) holds an adapted copy of its locomotion: the clips' standing, walking,
+  trotting, cantering, galloping and turning (26.5 of 41 minutes), as joint positions in the body frame, the pose
+  at 30 Hz, compressed; CC BY-NC 4.0, as the data.
 
   Human motion capture (models/Movy-Humans.gguf), from "100STYLE": the Neutral and Rushed styles
   Ian Mason, Sebastian Starke, Taku Komura. "Real-Time Style Modelling of Human Locomotion via Feature-Wise
