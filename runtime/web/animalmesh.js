@@ -29,7 +29,9 @@ const HEAD_LIMIT = { yaw: 40, up: 30, down: 50, roll: 10 }, NECK_LIMIT = { yaw: 
 //   spineFlex (0-1: how much of the dog's back bend a stiffer-backed species keeps), scapula (0-1: shoulder-blade swing kept), tail ({ hz: [root, tip], damping, inertia }: follow-through),
 //   track (paws' distance from the midline trotting and galloping, 1 = the dog's: foxes and wolves single-track, placing
 //   their paws almost in one line under the body), hindPlant (0-1 how flat a planted hind foot lies: bears walk flat on
-//   their soles, plantigrade; dogs and cats on their toes, the heel up)
+//   their soles, plantigrade; dogs and cats on their toes, the heel up),
+//   soleStep (long-heeled hind paws: sole height tracked only through the flat stance), stepTurn (turn rate, rad/s, above which a
+//   planted paw left behind takes a step: lower for slow, heavy turners)
 export const ANIMAL_MODELS = {
   dog: {
     name: 'Dog', file: 'dog.glb', hips: 0.40, muscleType: 'canid',
@@ -85,7 +87,7 @@ export const ANIMAL_MODELS = {
     },
   },
   bear: {
-    name: 'Brown bear', file: 'bear.glb', hips: 0.95, muscleType: 'ursid', style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.7, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4, hindPlant: 1, track: 1.1, soleStep: true },
+    name: 'Brown bear', file: 'bear.glb', hips: 0.95, muscleType: 'ursid', style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.35, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4, hindPlant: 1, track: 1.1, soleStep: true, stepTurn: 0.25 },
     credit: { title: 'Bear', author: 'Nyilonelycompany', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27' },
     rig: {
       root: 'spine.004_02', pelvis: 'spine.004_02', spine: ['spine.005_04', 'spine.006_05', 'spine.007_06', 'spine.008_07'],
@@ -365,6 +367,54 @@ class AnimalBodyFX {
   }
 }
 
+// Belly skin that hangs from the legs: some models weight the underside of the torso, between the legs, to the leg
+// bones (the bear's belly ~40% to its right legs' thigh and shin bones, the cat's ~37% to its legs), so every stride
+// dragged the belly after a leg and it ballooned down toward the ground. Skin on the torso's centre strip, between
+// the front and hind leg roots, has its leg weights moved to the nearest spine or pelvis bone (fully on the centre
+// line, fading out by 60% of the way to the legs, so the legs' own skin is untouched); a real belly hangs from the
+// body and sways with it. Done once, on the first frame the rig has posed the animal standing: each changed point's
+// rest position is solved again so that, standing, it sits exactly where it was (only how it follows the bones
+// changes; moved without this, the bear's belly sank a quarter of its hip height).
+function fixTorsoSkin(T, scene, m) {
+  const P = (o) => o.getWorldPosition(new T.Vector3()), legs = [m.front.L, m.front.R, m.hind.L, m.hind.R], limb = new Set();
+  for (const l of legs) for (const b of l.bones) if (b) b.traverse((x) => limb.add(x));
+  const torso = [m.pelvis, ...m.spine].filter(Boolean), tp = torso.map(P);
+  const root = (l) => P(l.bones.find(Boolean)), F = root(m.front.L).add(root(m.front.R)).multiplyScalar(0.5), H = root(m.hind.L).add(root(m.hind.R)).multiplyScalar(0.5);
+  const ax = new T.Vector3().subVectors(F, H).setY(0), L = ax.length(); if (L < 1e-6) return; ax.normalize();
+  const lat = new T.Vector3(ax.z, 0, -ax.x), half = Math.max(1e-6, 0.5 * (Math.abs(root(m.front.L).sub(root(m.front.R)).dot(lat)) + Math.abs(root(m.hind.L).sub(root(m.hind.R)).dot(lat))) / 2);
+  const v = new T.Vector3();
+  scene.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const g = o.geometry, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, bones = o.skeleton.bones, tIdx = torso.map((b) => bones.indexOf(b));
+    let changed = 0;
+    for (let i = 0; i < g.attributes.position.count; i++) {
+      o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld);
+      const d = v.clone().sub(H), t = (d.x * ax.x + d.z * ax.z) / L, side = Math.abs(d.x * lat.x + d.z * lat.z) / half;
+      if (t < 0.15 || t > 0.85 || side > 0.6) continue;
+      const f = Math.min(1, Math.max(0, (0.6 - side) / 0.3)); if (!f) continue;
+      const keep = v.clone(); // where it is now, standing (world)
+      let moved = 0; const w = [0, 1, 2, 3].map((k) => sw.getComponent(i, k)), b = [0, 1, 2, 3].map((k) => si.getComponent(i, k));
+      for (let k = 0; k < 4; k++) if (w[k] > 0 && limb.has(bones[b[k]])) { moved += w[k] * f; w[k] *= 1 - f; }
+      if (moved < 1e-4) continue;
+      // to the torso bone nearest the vertex (already one of its four slots, or the slot with the smallest weight)
+      let best = -1, bd = Infinity; tIdx.forEach((bi, k) => { if (bi < 0) return; const dd = tp[k].distanceToSquared(v); if (dd < bd) { bd = dd; best = bi; } });
+      if (best < 0) continue;
+      let slot = b.indexOf(best); if (slot < 0) { slot = w.indexOf(Math.min(...w)); b[slot] = best; w[slot] = 0; }
+      w[slot] += moved;
+      for (let k = 0; k < 4; k++) { sw.setComponent(i, k, w[k]); si.setComponent(i, k, b[k]); }
+      // the new blend of bone matrices (mesh space, as three.js skins), inverted onto the kept position
+      const M = new T.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), Bk = new T.Matrix4();
+      for (let k = 0; k < 4; k++) if (w[k] > 0) { Bk.multiplyMatrices(bones[b[k]].matrixWorld, o.skeleton.boneInverses[b[k]]); for (let e = 0; e < 16; e++) M.elements[e] += Bk.elements[e] * w[k]; }
+      const S = new T.Matrix4().multiplyMatrices(o.bindMatrixInverse, M).multiply(o.bindMatrix), Si = S.clone().invert();
+      const local = keep.applyMatrix4(new T.Matrix4().copy(o.matrixWorld).invert()), rest = local.applyMatrix4(Si);
+      g.attributes.position.setXYZ(i, rest.x, rest.y, rest.z);
+      if (g.attributes.normal) { const n = new T.Vector3().fromBufferAttribute(g.attributes.normal, i); const N = new T.Matrix3().setFromMatrix4(Si); n.applyMatrix3(N).normalize(); g.attributes.normal.setXYZ(i, n.x, n.y, n.z); }
+      changed++;
+    }
+    if (changed) { sw.needsUpdate = true; si.needsUpdate = true; g.attributes.position.needsUpdate = true; if (g.attributes.normal) g.attributes.normal.needsUpdate = true; }
+  });
+}
+
 export class AnimalModel {
   constructor(THREE, gltf, cfg) {
     const T = THREE; this.T = T; this.cfg = cfg; this.group = new T.Group(); this.group.add(gltf.scene);
@@ -443,6 +493,7 @@ export class AnimalModel {
     const tipY = Math.min(...[this.front.L, this.front.R, this.hind.L, this.hind.R].map((l) => l.tip0.y));
     this.pawR = Math.max(0, Math.min(0.06 * cfg.hips, tipY - (Number.isFinite(lowest) ? lowest : tipY)));
     this.tmp = { q: new T.Quaternion(), q2: new T.Quaternion(), m: new T.Matrix4(), m2: new T.Matrix4(), v: new T.Vector3(), v2: new T.Vector3(), dv: new T.Vector3(), ds: new T.Vector3() };
+    this.torsoFix = true; // (done on the first posed frame: see fixTorsoSkin)
     this.body = new AnimalBodyFX(T, gltf.scene, this);
     // soles: how far below each toe-tip joint the paw's skin reaches in the flat reference pose (so a planted paw's
     // sole, not its tip joint, meets the ground)
@@ -659,6 +710,7 @@ export class AnimalModel {
       // (and clears it by at least 5% of the hip height mid-swing: the wolf's and bear's hind paws skimmed 1-1.5 cm over it)
       const lt = (1 - w) * Math.max(0, 0.05 * this.hips - lo + this.swingLift[li]); this.swingLift[li] += (lt - this.swingLift[li]) * Math.min(1, dt / 0.1);
     }
+    if (this.torsoFix) { this.torsoFix = false; this.group.updateMatrixWorld(true); fixTorsoSkin(this.T, this.group, this); }
   }
   // Tail follow-through: every tail bone's rotation (world, from rest) chases its animated target on an underdamped
   // spring, stiff at the root and loose at the tip, so the tail lags turns, whips and settles; the body's acceleration

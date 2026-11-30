@@ -224,6 +224,19 @@ current pose + joint velocities ──────────────┘   
   - A lifted paw clears the floor by at least 5% of the hip height.
 
   Planted hind soles now sit within 2 cm of the floor (was 5), and swinging paws clear it by 4-5 cm.
+- **Turning circles for every size**: the network's space is the dog's for every species, and a big animal's clock runs
+  slower. So a bear or wolf following the stick round a steady circle was, to the network, turning far tighter than
+  anything in the dog data, and it stepped up and down on the spot. Its paws travelled 0.4-0.5 hip heights a step,
+  against 1.2-1.4 walking straight. On the move a turn now keeps a radius of at least ~1.9 hip heights, as in the
+  dog's own circles; standing turns still pivot. Steps round a circle: wolf 0.52 -> 1.26, bear 0.50 -> 1.13 hip heights
+  walking, bear trotting 0.54 -> 1.83, the dog's unchanged. Feet also slide less (dog 0.37 -> 0.17, cat 0.59 -> 0.28).
+  Big animals take 90-degree turns a little slower (wolf 0.97 -> 1.35 s), on wider arcs, as real ones do.
+- **Bellies that hang from the body**: some models weight the underside of the torso to the leg bones. The bear's belly
+  was ~40% on its right legs' thigh and shin bones, the cat's ~37% on its legs, so every stride dragged the belly after a
+  leg and it ballooned toward the ground. On the first standing frame the centre strip of the belly, between the leg
+  roots, is moved onto the spine bones. Each point's rest position is solved again so the standing shape is unchanged.
+  The bear's belly bounce against its body halved: walking 0.13 -> 0.07 hip heights, trotting 0.25 -> 0.15. The bear's
+  back also bends half as much as the dog's (bears are stiff-backed).
 - **Species traits from field observation**: foxes and wolves trot single-tracked, their paws placed almost in one line
   under the body (track 0.45 / 0.55 of the dog's width), and cats walk close to it. Bears walk wide and flat on their
   soles (plantigrade hind feet), where the canids and cats walk on their toes.
