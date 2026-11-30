@@ -487,7 +487,12 @@ export class NeuralAnimal {
     // A planted paw that falls stepLag behind the network's while the body turns takes a quick step instead: it lifts
     // on an arc and lands where the network's paw is (~0.2 s), never both of a pair at once
     const yr = this.plantYaw === undefined ? 0 : Math.abs(Math.atan2(Math.sin(this.yaw - this.plantYaw), Math.cos(this.yaw - this.plantYaw))) / Math.max(dt, 1e-4);
+    const yrs = this.plantYaw === undefined ? 0 : Math.atan2(Math.sin(this.yaw - this.plantYaw), Math.cos(this.yaw - this.plantYaw)) / Math.max(dt, 1e-4);
     this.plantYaw = this.yaw;
+    // turn foot placement: a swinging paw aims for where it belongs once the body has turned on (yaw rate x turnLead),
+    // so it reaches out into the turn and lands there; the network's own swings march in place under a pivoting body
+    const turnLead = this.style.turnLead ?? 0.2, cxw = this.pos[0] * this.scale, czw = this.pos[1] * this.scale;
+    const dl = clamp(yrs * turnLead, -0.45, 0.45), cdl = Math.cos(dl), sdl = Math.sin(dl);
     const stepLag = (this.style.stepLag ?? 0.06) * this.scale, lift = 0.07 * this.scale, dur = 0.2, dragLag = 0.75 * maxLag;
     const swingClear = (this.style.swingClear ?? 0.07) * this.scale, pawR = this.model ? this.model.pawR : 0.012 * this.scale;
     if (this.pawC === this.contacts) this.pawC = this.contacts.slice();
@@ -505,15 +510,17 @@ export class NeuralAnimal {
       const [u, kn, an, pw] = names.map((n) => this.ix[n]), L = this.locks[k], p = G(pw);
       let c = this.pawC[k], up = 0;
       const A = G(u), Kp = G(kn), An0 = G(an), l1 = len(sub(Kp, A)), l2 = len(sub(An0, Kp)), reach = (l1 + l2) * 0.995;
+      const RX = p[0] - cxw, RZ = p[2] - czw, leadT = [cdl * RX + sdl * RZ - RX, 0, -sdl * RX + cdl * RZ - RZ];
+      if (!L.lead) L.lead = [0, 0, 0];
       if (L.re) {
         // stepping: from where it stood to the network's paw, on an arc; the rig sees it lifted
         L.re.u = Math.min(1, L.re.u + dt / dur); const e = L.re.u * L.re.u * (3 - 2 * L.re.u);
-        L.p = [lerp(L.re.from[0], p[0], e), p[1], lerp(L.re.from[2], p[2], e)]; up = lift * Math.sin(Math.PI * L.re.u);
+        L.p = [lerp(L.re.from[0], p[0] + leadT[0], e), p[1], lerp(L.re.from[2], p[2] + leadT[2], e)]; up = lift * Math.sin(Math.PI * L.re.u);
         c = Math.min(c, 1 - Math.sin(Math.PI * L.re.u)); this.pawC[k] = c;
-        if (L.re.u >= 1) { L.re = null; L.p = p.slice(); L.since = 0; }
+        if (L.re.u >= 1) { L.re = null; L.p = add(p, leadT); L.p[1] = p[1]; L.since = 0; L.lead = [0, 0, 0]; }
       } else {
         if (L.rel) { L.relT = (L.relT || 0) + dt; if (c < 0.35 || L.relT > 0.3) { L.rel = false; L.relT = 0; } else { c = Math.min(c, 0.3); this.pawC[k] = c; } }
-        if (!L.on && !L.rel && c > 0.5) { L.on = true; L.p = p.slice(); L.since = 0; }
+        if (!L.on && !L.rel && c > 0.5) { L.on = true; L.p = add(p, L.lead); L.p[1] = p[1]; L.since = 0; }
         else if (L.on && c < 0.35) { L.on = false; L.off = sub(L.p, p); }
         if (L.on) {
           L.since = (L.since || 0) + dt;
@@ -542,9 +549,11 @@ export class NeuralAnimal {
       const sw = !L.on && !L.re ? Math.max(L.rel ? 0.5 : 0, clamp((vh - 0.4) / 0.8, 0, 1)) : 0, clr = Math.max(0, swingClear * sw * sw * (3 - 2 * sw) - (p[1] - pawR));
       L.up = (L.up || 0) + (clr - (L.up || 0)) * Math.min(1, dt / 0.035);
       if (!L.re && L.up > 1e-4) up = L.up;
+      if (!L.on && !L.re) { const kl = Math.min(1, dt / 0.06); L.lead[0] += (leadT[0] - L.lead[0]) * kl; L.lead[2] += (leadT[2] - L.lead[2]) * kl; }
+      const ld = L.re ? 0 : 1 - L.w, hasLead = ld > 1e-3 && Math.abs(L.lead[0]) + Math.abs(L.lead[2]) > 1e-5;
       const goal = L.on || L.re ? 1 : 0; L.w += (goal - L.w) * (1 - Math.exp(-dt / (L.on ? 0.02 : 0.07)));
-      if ((L.w < 1e-3 && !up) || !L.p) return;
-      let delta = mul(sub(L.p, p), L.w);
+      if ((L.w < 1e-3 && !up && !hasLead) || !L.p) return;
+      let delta = mul(sub(L.p, p), L.w); if (hasLead) { delta[0] += L.lead[0] * ld; delta[2] += L.lead[2] * ld; }
       // keep the wrist/ankle within reach of the shoulder/hip: shorten the correction (and let the plant slide) if needed
       if (len(sub(add(An0, delta), A)) > reach) {
         let lo = 0, hi = 1; for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if (len(sub(add(An0, mul(delta, m)), A)) > reach) hi = m; else lo = m; }
