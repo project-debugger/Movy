@@ -10,15 +10,15 @@ character, with no animation clips to author and no engine plug-in required.
 - **100 movement styles** from 100STYLE, from Zombie, Old and Proud to Robot, Drunk and Aeroplane. Each style is a
   small file of 140–260 kB (19 MB for all 100), loaded only when picked. A styled character stands, walks, runs,
   side-steps and turns in that style, at its own recorded pace.
-- **Animals, by a compact neural network** (0.34 MB, 8-bit weights). One model drives a dog, wolf, fox, cat, bear and
-  rabbit through walk, trot, gallop, leap, lie down and rear up.
+- **Animals, by a compact neural network** (0.34 MB, 8-bit weights). One model drives a dog, wolf, cat and rabbit
+  through walk, trot, gallop, leap, lie down and rear up.
 - **Any engine, any language.** It ships as a browser runtime (three.js) and as a single-file portable C library. The
   C library has bindings for C++, Rust, Python, Go, Java / Kotlin / Android, C#, Unity, Unreal Engine, Godot, Ruby,
   PHP, Lua, Zig, Swift, Dart, Nim and Julia. The C library and the web runtime produce identical motion.
 - **Production details.** Planted feet, procedural fingers and toes, muscle deformation, dual-quaternion skinning,
   spine dynamics, first-person support, footstep and ambient sound, deterministic playback at any frame rate.
 
-![A dog, wolf, fox, cat, bear and rabbit, all driven live by the same Movy animal network](docs/images/animals.jpg)
+![A dog, wolf, cat and rabbit, all driven live by the same Movy animal network](docs/images/animals.jpg)
 
 *Six species, one 0.34 MB network, running live in the demo.*
 
@@ -35,7 +35,7 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-Pick a character in the menu: **Human**, or one of the animals (dog, wolf, fox, cat, bear, rabbit). With the human, the
+Pick a character in the menu: **Human**, or one of the animals (dog, wolf, cat, rabbit). With the human, the
 second menu picks one of 100 movement styles (`?style=Zombie` in the address starts with one). Add `?animal=wolf` or `?animal=human` to the address to start with one. On a phone, a joystick
 and buttons appear instead of the keys (animals: Gallop, Leap, Lie down, Rear up; human: Jog, Sprint, Jump, Crouch, Strafe, 1st for first person).
 
@@ -199,6 +199,10 @@ current pose + joint velocities ──────────────┘   
   0.52, wolf 0.41, bear 0.35 (before: 0.75, 0.54, 0.45, 0.37). The fox's shoulder blades also move with its front
   legs now (60% of the dog's swing); they were left out of its rig map.
 
+- **The fox and the bear are gone**: their models' skinning (skin weighted to two legs at once, stray geometry) left
+  them stretching and tearing in motion, beyond what fixing the weights in code could repair. The notes below that
+  mention them record work done while they were in. With better-rigged models they can come back: the rig config in
+  `runtime/web/animalmesh.js` (`ANIMAL_MODELS`) takes any rigged quadruped.
 - **Skin and shadows** (all animals):
   - Shadows: the body is drawn with dual-quaternion skinning and its muscles, but the shadow was drawn with three.js's
     default depth material: linear skinning, no muscles, so the shadow showed a stretched, pinched body the animal
@@ -224,7 +228,7 @@ current pose + joint velocities ──────────────┘   
   - What is left is the models' own skinning: per skin edge, stretched past 1.5x walking and running, the dog and
     wolf 2.4%, the fox 4-11%, the bear 7%, the rabbit 8%, the cat 8%. Better-skinned models of those animals would
     take it further.
-- **Real recorded dog motion (motion matching)** (dog, wolf, fox, cat, bear): moving and turning now play back the real
+- **Real recorded dog motion (motion matching)** (dog, wolf, cat): moving and turning now play back the real
   dog motion capture the network learned from, the way the human plays back real human motion. Ten times a second the
   matcher (`runtime/web/dogmatch.js`) looks through 26.5 minutes of recorded standing, walking, trotting, cantering,
   galloping and turning (and their mirror images) for the moment whose four paws, hips and next second of travel best

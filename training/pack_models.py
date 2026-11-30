@@ -18,8 +18,8 @@ from pathlib import Path
 from PIL import Image
 
 MODELS = {  # output name -> Sketchfab / Objaverse uid
-    'dog': '9abfce885a834399b2c3ccaed51cd474', 'wolf': '9e7aceacef0f4486b605abdf1f62e4ac', 'fox': '4e37c303f8a241aaa2511bd9f3019273',
-    'cat': '827aa2c7951747599629700703050673', 'horse': 'bef74ed402cc40e996eea028668d3c1c', 'bear': 'ce0d5eb86cf5459bb6bd20244cb44b27',
+    'dog': '9abfce885a834399b2c3ccaed51cd474', 'wolf': '9e7aceacef0f4486b605abdf1f62e4ac',
+    'cat': '827aa2c7951747599629700703050673', 'horse': 'bef74ed402cc40e996eea028668d3c1c',
     'elephant': '2705e7483341479e8015d996cd766611', 'tiger': 'fc2c7fd74dd04e39935803b884c77258', 'jaguar': '91c61c329d2a4668816f81f08dfcd492',
     'rabbit': 'e7213589744d436b9d96e2dbb31198a5',
 }
