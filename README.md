@@ -398,6 +398,13 @@ current pose + joint velocities ──────────────┘   
   direction, the hips turn 70% toward the travel and the upper body twists back to face it, so a forward walk carries
   the diagonal (foot slide 0.36 -> 0.18 m/s). The hands' and body's collision shapes are 80% of the mesh's loose clothes
   (they had kept the walking hands ~5 cm out from the body: arms swinging wide).
+- **Strafing sideways, as action games do it**: moving straight sideways while facing a direction played the recorded
+  side-steps, which at a jog read as a skipping gallop (feet spreading wide and snapping together). Now, as in
+  shooters and open-world games, the hips and legs turn toward the travel (85% of the way, at most 69 degrees) and run
+  a normal forward stride, the legs passing one another, while the chest and head twist back to keep facing; the
+  side-step pace limit applies only to what is left sideways (21 degrees going straight sideways), so a sideways jog
+  goes at the jog's pace. Past ~100 degrees (backing away) the hips come back round and the recorded back-pedals take
+  over. Web and C runtimes alike (`strafeHips`).
 - **Sound** (`runtime/web/sound.js`, Web Audio): real recordings (`assets/sounds/`, CC0 from OpenGameArt, credited in
   NOTICE; AAC with an Ogg Vorbis fallback): on every foot's landing one of five hard-soled steps on stone, never the
   same twice in a row, varied in pitch and level (higher running, softer and duller crouched, low and padded for

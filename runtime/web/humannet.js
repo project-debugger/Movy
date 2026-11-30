@@ -22,6 +22,16 @@ const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // (stopHalfLife: the path's half-life when slowing to a stop - people take one or two steps, ~0.6-0.9 s, to stop)
 export const HUMAN_RESPONSE = { pathHalfLife: 0.16, stopHalfLife: 0.3, yawRate: 9, nearWeight: 0.6, farWeight: 0.95 };
 
+// Strafing (moving while facing elsewhere), as action games do it: the hips and legs turn toward the travel and run a
+// forward stride, the legs passing one another, while the chest and head twist back to keep facing (the rig applies
+// the twist). 85% of the way, at most 69 degrees: walking or running straight sideways the legs stride 21 degrees off
+// their line instead of side-stepping (the recorded side-steps read as a skipping gallop at a jog); past ~100 degrees
+// the hips come back round and the recorded back-pedals take over. Returns the hips' turn from the facing (radians).
+export function strafeHips(off) {
+  const a = Math.abs(off), fw = clamp((2.0 - a) / 0.3, 0, 1) * clamp(a / 0.15, 0, 1);
+  return Math.sign(off) * Math.min(0.85 * a, 1.2) * fw;
+}
+
 export class NeuralHuman {
   constructor(THREE, scene, net, opts = {}) {
     this.THREE = THREE; this.net = net; const m = net.meta;
@@ -196,7 +206,8 @@ export class NeuralHuman {
     // (with the side-stepping run and backward jog recorded too: walking ~1.0 m/s sideways and ~0.85 back, jogging ~1.6
     // sideways and ~1.25 back)
     if (this.moves && face !== null) {
-      const off = Math.abs(wrapA(dir - face)), k = clamp((off - 0.5) / 0.7, 0, 1), back = clamp((off - 2.0) / 0.6, 0, 1), fast = g === 'jog' || g === 'run' || g === 'sprint';
+      // (the side and back steps' pace applies to what the hips' turn toward the travel leaves sideways, below)
+      const off = Math.abs(wrapA(dir - face)) - Math.abs(strafeHips(wrapA(dir - face))), k = clamp((off - 0.5) / 0.7, 0, 1), back = clamp((Math.abs(wrapA(dir - face)) - 2.0) / 0.6, 0, 1), fast = g === 'jog' || g === 'run' || g === 'sprint';
       const st = this.strafe, cap = lerp(fast ? (st?.sideRun ?? 1.6) : (st?.side ?? 1.0), fast ? (st?.backRun ?? 1.25) : (st?.back ?? 0.85), back) * this.scale; sp = lerp(sp, Math.min(sp, cap), k);
     }
     // running, the path's direction turns at a limited rate (runTurn rad/s: at 3.5 m/s a curve of ~1.2 m radius), as a
@@ -209,7 +220,7 @@ export class NeuralHuman {
     // toward the travel (70%) and the upper body twists back to face it (this.aimYaw, applied by the rig): a forward walk
     // then carries the diagonal on its own feet; nobody records walking diagonally sideways, and the side-steps slid
     let yaw = face ?? dir; this.aimYaw = 0;
-    if (this.moves && face !== null) { const off = wrapA(dir - face), w = clamp((1.25 - Math.abs(off)) / 0.35, 0, 1) * clamp(Math.abs(off) / 0.15, 0, 1); yaw = face + off * 0.7 * w; this.aimYaw = -off * 0.7 * w; }
+    if (this.moves && face !== null) { const h = strafeHips(wrapA(dir - face)); yaw = face + h; this.aimYaw = -h; }
     return { v: [Math.sin(dir) * sp, Math.cos(dir) * sp], yaw, moving: true };
   }
   // ---------------------------------------------------------------- motion matching
