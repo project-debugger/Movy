@@ -230,7 +230,9 @@ current pose + joint velocities ──────────────┘   
   against 1.2-1.4 walking straight. On the move a turn now keeps a radius of at least ~1.9 hip heights, as in the
   dog's own circles; standing turns still pivot. Steps round a circle: wolf 0.52 -> 1.26, bear 0.50 -> 1.13 hip heights
   walking, bear trotting 0.54 -> 1.83, the dog's unchanged. Feet also slide less (dog 0.37 -> 0.17, cat 0.59 -> 0.28).
-  Big animals take 90-degree turns a little slower (wolf 0.97 -> 1.35 s), on wider arcs, as real ones do.
+  Only animals with a slower clock than the dog's are limited: the dog, fox and cat turn as sharply as the data has it
+  (limited for all, turns read as a ship's). The wolf is limited only walking (quick turns at speed: 1.1 s for 90
+  degrees); the bear also trotting, on wide arcs.
 - **Bellies that hang from the body**: some models weight the underside of the torso to the leg bones. The bear's belly
   was ~40% on its right legs' thigh and shin bones, the cat's ~37% on its legs, so every stride dragged the belly after a
   leg and it ballooned toward the ground. On the first standing frame the centre strip of the belly, between the leg
@@ -298,6 +300,11 @@ current pose + joint velocities ──────────────┘   
   - The base walk's finishing touches are off for a style (arm swing, trunk lean, hip tone, run form, straightened
     wrists), so the style plays as recorded.
   - Planted feet slide no more than in the base motion (0.11-0.21 m/s against 0.12-0.33).
+- **Turning round on the feet**: pulled back without strafing, the matcher first chose a backward walk (recorded for
+  strafing), then a turning recording, and the controller spun the body round the rest of the way over sliding feet.
+  Backward walks and runs (100STYLE's BW / BR) are now used only while strafing, so the body turns round. While it
+  turns fast (over 1.5 rad/s), a planted foot that falls 8 cm behind the recording's takes a quick step (lifted 3 cm,
+  0.22 s), never both at once. Grounded-foot slide in a walking turn-round: 0.26 -> 0.15 m/s; crouched 0.51 -> 0.31.
 - **Arms when crouching**: the recorded bent-knee walk carries its hands nearly still (7 cm of swing). Crouch-walking, each
   arm now swings with the opposite leg, up to 12 degrees about the shoulder (about 35 cm of hand travel, like a walk's).
   A movement style's arms are kept when crouching in it, the crouch itself being the base's recording: folded, raised,

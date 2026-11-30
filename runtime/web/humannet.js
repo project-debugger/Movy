@@ -186,7 +186,7 @@ export class NeuralHuman {
   }
   desired() {
     const c = this.cmd || { move: [0, 0], gait: 'walk' }, mag = Math.min(1, Math.hypot(c.move[0], c.move[1])), g = this.gait || c.gait;
-    const face = c.face && Math.hypot(c.face[0], c.face[1]) > 1e-3 ? Math.atan2(c.face[0], c.face[1]) : null;
+    const face = c.face && Math.hypot(c.face[0], c.face[1]) > 1e-3 ? Math.atan2(c.face[0], c.face[1]) : null; this.strafing = face !== null;
     if (mag < 0.05) { this.aimYaw = 0; return { v: [0, 0], yaw: face ?? this.faceYaw, moving: false }; }
     let sp = g === 'walk' || g === 'crouch' ? Math.max(this.style ? 0 : this.speeds.crouch, (this.speeds[g] ?? this.speeds.walk) * Math.max(0.7, mag))
       : (this.speeds[g] ?? this.speeds.walk) * (mag > 0.6 ? 1 : 0.6);
@@ -261,15 +261,16 @@ export class NeuralHuman {
       // sprint)
       const sty = this.style || 0, R = M.range ? M.range(sty, want) : { start: 0, end: M.F };
       const maxFut = sty ? (this.gait === 'walk' ? this.strafe.maxWalk : Infinity) : { walk: 2.0, crouch: 1.7, jog: 3.6 }[this.gait] ?? Infinity;
-      let [bf, bm, bc] = jump ? M.searchVaried(q, JUMP, () => this.rnd()) : M.search(q, [mm.f, mm.mir], want, maxFut, sty);
+      const noBack = !this.strafing;
+      let [bf, bm, bc] = jump ? M.searchVaried(q, JUMP, () => this.rnd()) : M.search(q, [mm.f, mm.mir], want, maxFut, sty, noBack);
       // (a style with nothing under the speed limit: any of its frames; then the base's)
-      if (bf < 0 && !jump && sty) [bf, bm, bc] = M.search(q, [mm.f, mm.mir], want, Infinity, sty);
-      if (bf < 0 && !jump && sty) [bf, bm, bc] = M.search(q, [mm.f, mm.mir], want, maxFut, 0);
+      if (bf < 0 && !jump && sty) [bf, bm, bc] = M.search(q, [mm.f, mm.mir], want, Infinity, sty, noBack);
+      if (bf < 0 && !jump && sty) [bf, bm, bc] = M.search(q, [mm.f, mm.mir], want, maxFut, 0, noBack);
       // only move when the match is clearly better than playing on (every move is a blend; most searches should keep
       // the recording going), or when the recording is about to end or is of the wrong kind (crouched when standing up,
       // and back; a jump's recording plays on after landing for as long as it suits)
       const kind = M.tag[mm.f], inStyle = kind !== LOCO || (mm.f >= R.start && mm.f < R.end);
-      const fits = (kind === want || (kind === JUMP && want === LOCO)) && M.futMax[mm.f] <= maxFut && inStyle;
+      const fits = (kind === want || (kind === JUMP && want === LOCO)) && M.futMax[mm.f] <= maxFut && inStyle && !(noBack && M.back?.[mm.f]);
       const cur = M.ok[mm.f] && fits && !jump ? M.costOf(q, mm.f, mm.mir) : Infinity;
       // (and at most one move every 0.2 s unless it must: moving again while the last blend still ran stacked blends,
       // the arms whipping up to ~40 degrees in a frame as the stick swept round)
@@ -618,6 +619,8 @@ export class NeuralHuman {
   // heel, or hangs from the planted ball when the heel has lifted (push-off), and the leg is re-solved with two-bone
   // IK, the knee bending in its own plane. On lift-off the remaining offset fades out quickly while the foot is moving.
   plantFeet(w, dt) {
+    // how fast the body is turning (rad/s), for the feet's steps in a turn-round
+    this.turnRate = this.pfYaw === undefined ? 0 : Math.abs(wrapA(this.yaw - this.pfYaw)) / Math.max(dt, 1e-4); this.pfYaw = this.yaw;
     // (motion matching: the recordings' heel contacts are on / off; the ankle's switch from the heel to rolling on the
     // ball eases over ~0.06 s instead of jumping in one frame)
     if (this.moves) { this.heelS ||= [1, 1]; const kh = 1 - Math.exp(-dt / 0.06); for (let k = 0; k < 2; k++) this.heelS[k] += (this.contacts[k * 2] - this.heelS[k]) * kh; }
@@ -648,6 +651,10 @@ export class NeuralHuman {
           // re-step (which looked like the legs being forced into place)
           const k = 1 - Math.exp(-dt / 0.4);
           L.a[0] += (Ax - L.a[0]) * k; L.a[1] += (Az - L.a[1]) * k; L.t[0] += (Tx - L.t[0]) * k; L.t[1] += (Tz - L.t[1]) * k;
+          // turning round fast (the body swung over its planted feet, which then slid after it, 0.3 m/s in a turn-round):
+          // a planted foot that falls 8 cm behind the recording's takes a quick step there, never both at once
+          const other = this.locks[1 - side];
+          if (this.turnRate > 1.5 && d > 0.08 * S && !other.re && other.on) L.re = { u: 0, dur: 0.22, a: L.a.slice() };
         } else if (d > maxLag * (heel < 0.5 ? 2 : 1)) L.re = { u: 0, dur: 0.2, a: L.a.slice() };
         // heel down: the ankle stays; heel up (push-off): the ankle rolls about the planted ball with the network's foot
         const hw = clamp(((this.moves ? this.heelS[side] : heel) - 0.3) / 0.4, 0, 1), px = L.t[0] + (Ax - Tx), pz = L.t[1] + (Az - Tz);

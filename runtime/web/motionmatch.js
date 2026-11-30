@@ -90,6 +90,9 @@ export class MotionDB {
     const stand = hy[m.clips[Math.max(0, this.idleClip)][0]] || 0.99;
     this.tag = new Uint8Array(F); this.jumpStart = new Uint8Array(F); this.landOf = new Int32Array(F).fill(-1);
     this.futMax = new Float32Array(F); this.buildFutMax(0, m.clips.length);
+    // backward walking and running (100STYLE's BW / BR): for strafing only - pulled back without a facing to hold, the
+    // body turns round on its feet instead of backing away
+    this.back = new Uint8Array(F); this.markBack(0, m.clips.length);
     m.clips.forEach(([s, n, , kind = 'loco']) => {
       if (kind === 'crouch') this.tag.fill(CROUCH, s, s + n);
       else if (kind === 'jump') {
@@ -108,6 +111,7 @@ export class MotionDB {
       }
     });
   }
+  markBack(c0, c1) { const clips = this.db.meta.clips; for (let c = c0; c < c1; c++) if (/_(BW|BR)\./.test(clips[c][2])) this.back.fill(1, clips[c][0], clips[c][0] + clips[c][1]); }
   // the top speed each frame's recording reaches over the next 1.5 s (m/s, smoothed over 1/6 s): a walk must not be
   // matched to the first steps of a run (they fit a standstill well; the character surged to 2 m/s and slowed again)
   buildFutMax(c0, c1) {
@@ -203,11 +207,11 @@ export class MotionDB {
     this.F = F;
     const grow = (A, T, fill = 0) => { const o = new T(F); o.set(A); if (fill) o.fill(fill, A.length); return o; };
     this.clipOf = grow(this.clipOf, Int32Array); this.clipEnd = grow(this.clipEnd, Int32Array); this.ok = grow(this.ok, Uint8Array);
-    this.tag = grow(this.tag, Uint8Array); this.jumpStart = grow(this.jumpStart, Uint8Array); this.landOf = grow(this.landOf, Int32Array, -1); this.futMax = grow(this.futMax, Float32Array);
+    this.tag = grow(this.tag, Uint8Array); this.jumpStart = grow(this.jumpStart, Uint8Array); this.back = grow(this.back, Uint8Array); this.landOf = grow(this.landOf, Int32Array, -1); this.futMax = grow(this.futMax, Float32Array);
     clips.forEach(([s, n], k) => { for (let f = s; f < s + n; f++) { this.clipOf[f] = c0 + k; this.clipEnd[f] = s + n - 1; } });
     const feat = new Float32Array(F * 2 * D); feat.set(this.feat); this.feat = feat;
     this.buildFeatures(F0, F, false);
-    this.buildFutMax(c0, c0 + clips.length);
+    this.buildFutMax(c0, c0 + clips.length); this.markBack(c0, c0 + clips.length);
     const speed = (re) => {
       const v = []; for (const [s, n, name] of clips) if (re.test(name)) for (let f = s + 30; f < s + n - 30; f++) { const [dx, dz] = this.rootDelta(f, false); v.push(Math.hypot(dx, dz) * this.db.meta.fps); }
       v.sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null;
@@ -233,8 +237,8 @@ export class MotionDB {
   // candidates (jumping back a few frames again and again made a recording loop on the spot)
   // want: LOCO or CROUCH (frames of that kind) or JUMP (jump wind-ups only)
   // maxFut: only frames whose recording stays below this speed for the next 1.5 s (see futMax)
-  // style: which style's frames (0: the base)
-  search(q, ban = null, want = LOCO, maxFut = Infinity, style = 0) {
+  // style: which style's frames (0: the base); noBack: not the backward walks and runs (when not strafing)
+  search(q, ban = null, want = LOCO, maxFut = Infinity, style = 0, noBack = false) {
     const D_ = D, qn = this.qn || (this.qn = new Float32Array(D_)), feat = this.feat, ok = this.ok;
     const allow = want === JUMP ? this.jumpStart : this.tag, wv = want === JUMP ? 1 : want, R = this.range(style, want);
     for (let d = 0; d < D_; d++) qn[d] = (q[d] - this.mean[d]) * this.scale[d];
@@ -242,7 +246,7 @@ export class MotionDB {
     if (ban) { const c = this.db.meta.clips[this.clipOf[ban[0]]]; lo = Math.max(c[0], ban[0] - 45); hi = Math.min(c[0] + c[1] - 1, ban[0] + 15); bm = ban[1]; }
     for (let e = R.start * 2, n = R.end * 2; e < n; e++) {
       const f = e >> 1;
-      if (!ok[f] || allow[f] !== wv || this.futMax[f] > maxFut || ((e & 1) === bm && f >= lo && f <= hi)) continue;
+      if (!ok[f] || allow[f] !== wv || this.futMax[f] > maxFut || (noBack && this.back[f]) || ((e & 1) === bm && f >= lo && f <= hi)) continue;
       let c = 0; const o = e * D_;
       for (let d = 0; d < D_ && c < bc; d++) { const t = feat[o + d] - qn[d]; c += t * t; }
       if (c < bc) { bc = c; best = e; }
