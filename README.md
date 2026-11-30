@@ -233,6 +233,10 @@ current pose + joint velocities ──────────────┘   
   Paw slide (bench): dog 0.45 -> 0.08, fox 0.32 -> 0.08, cat 0.48 -> 0.17, wolf 0.23 -> 0.14, bear 0.14 -> 0.11; in a
   walking circle the dog's grounded paws 0.54 -> 0.02 m/s. Legs frozen in turns: 0% for all five (the wolf's reversals
   were 9.5%, the bear's standing turns 7%). Jerk unchanged (dog +3%).
+- **Stepping into a turn** (all animals): turning, the network's swings marched in place under the pivoting body, the
+  front legs staying tucked under it while it swung round. A swinging paw now aims for where it belongs once the body
+  has turned on: its spot rotated about the body by the yaw rate x 0.2 s (`style.turnLead`, at most 26 degrees), so the
+  leading leg reaches out into the turn and lands in the new direction; on touchdown it stays there and the lead fades.
 - **Muscle groups** (as anatomy has them): each leg segment's muscles are split into the group in front of the bone
   and the group behind it, firing at different moments, so muscles roll from back to front with every stride.
   - In front: the flexors and protractors that swing the leg forward (brachiocephalicus over the shoulder, biceps,
