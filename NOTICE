@@ -84,3 +84,13 @@ Sounds (assets/sounds/), all CC0 1.0 (public domain) from OpenGameArt.org, trimm
                     https://opengameart.org/content/wind
   wind_gust         "wind whoosh loop"
                     https://opengameart.org/content/wind-whoosh-loop
+  birds_day         "Ambient Bird Sounds" by isaiah658
+                    https://opengameart.org/content/ambient-bird-sounds
+  bird_chirp        "Bird chirping sounds" by syncopika
+                    https://opengameart.org/content/bird-chirping-sounds
+  crickets_night    "Crickets Ambient Noise - loopable" by Wolfgang_
+                    https://opengameart.org/content/crickets-ambient-noise-loopable
+
+three.js post-processing (runtime/web/vendor/three/addons/postprocessing, shaders, math: EffectComposer, RenderPass,
+GTAOPass, OutputPass and their shaders, from three.js r170), MIT License, (c) 2010-2024 three.js authors (see
+runtime/web/vendor/three/LICENSE).
