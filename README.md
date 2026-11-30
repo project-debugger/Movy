@@ -197,6 +197,27 @@ current pose + joint velocities ──────────────┘   
   0.52, wolf 0.41, bear 0.35 (before: 0.75, 0.54, 0.45, 0.37). The fox's shoulder blades also move with its front
   legs now (60% of the dog's swing); they were left out of its rig map.
 
+- **Turning on the spot** (all animals): the network often keeps a paw marked as planted while the body swings round over
+  it. Starting a turn from a stand, the front legs stood frozen 18-28% of the time (dog 25%, bear 28%) while the body
+  pivoted on them, then slid. A planted paw that falls 6 cm behind the network's while the body turns now takes a
+  quick step: it lifts on an arc and lands where the network's paw is, in about 0.2 s, never both of a pair at once.
+  Frozen legs in standing turns, tight turns and reversals: 0% for every species. Planted paws also slide less (dog
+  0.52 -> 0.37, fox 0.59 -> 0.30, cat 0.89 -> 0.58, bear 0.35 -> 0.23).
+- **Muscle groups** (as anatomy has them): each leg segment's muscles are split into the group in front of the bone
+  and the group behind it, firing at different moments, so muscles roll from back to front with every stride.
+  - In front: the flexors and protractors that swing the leg forward (brachiocephalicus over the shoulder, biceps,
+    quadriceps, tibialis). They tense as the paw swings forward.
+  - Behind: the extensors that carry the weight and push off (triceps, hamstrings and gluteals, gastrocnemius). They
+    tense through the stance, most on a bent, loaded leg.
+  - Per family:
+    - canids (dog, wolf, fox): lean, defined triceps and hamstrings over long-tendoned lower legs;
+    - the cat: a powerful hind push and shoulder blades that ride up over the back with each step;
+    - the bear: a heavy shoulder hump and forearms under its fat;
+    - the rabbit: everything in the hind thighs and calves.
+- **Species traits from field observation**: foxes and wolves trot single-tracked, their paws placed almost in one line
+  under the body (track 0.45 / 0.55 of the dog's width), and cats walk close to it. Bears walk wide and flat on their
+  soles (plantigrade hind feet), where the canids and cats walk on their toes.
+
 ### Motion matching (the human)
 
 - **Database** (`training/build_motion_db.py`): CMU subject 16 (walks, veers, 90-degree turns, slow stops; runs with
