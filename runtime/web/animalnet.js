@@ -270,8 +270,17 @@ export class NeuralAnimal {
     const v = Math.hypot(this.rootVel[0], this.rootVel[1]), cur = this.moveDir ?? this.yaw;
     let d = wrapA(yaw - cur);
     if (Math.abs(d) > 2.9 && this.turnSign) d = this.turnSign * Math.abs(d); // a U-turn keeps the side it started on
-    // (per network step; big animals step on a slower clock: half made up for, so they carve wider, heavier turns)
-    const rate = clamp(4.5 / Math.max(v, 0.1), 1.6, 3.5) * (this.style.turnRate || 1), mx = rate / 60 / Math.sqrt(this.timeScale);
+    // (per network step. Big animals step on a slower clock, so in real time they turn more slowly and carve wider,
+    // heavier arcs, at the same curvature for their size as the dog's: let turn as sharply as a dog per real second,
+    // a bear or wolf was asked for circles tighter than any in the dog data, and stepped up and down on the spot,
+    // its paws travelling 0.4-0.5 hip heights a step against 1.2-1.4 walking straight. Smaller animals keep the
+    // dog's rate per real second.)
+    // On the move a turn also keeps a radius of at least ~1.9 hip heights (0.9 in the network's dog units), as in the
+    // dog's own circles: the network's space is the dog's for every species, so a big animal's steady circle in real
+    // time (its clock runs slower) is a tighter one to the network - a bear walking a circle the dog walks with
+    // 1.2-hip-height steps pivoted on the spot. Standing turns still pivot freely
+    const free = clamp(4.5 / Math.max(v, 0.1), 1.6, 3.5), wR = clamp((v - 0.3) / 0.4, 0, 1);
+    const rate = lerp(free, Math.min(free, v / 0.9), wR) * (this.style.turnRate || 1), mx = rate / 60 / Math.sqrt(Math.max(1, this.timeScale));
     if (Math.abs(d) > mx) { this.turnSign = Math.sign(d); yaw = cur + Math.sign(d) * mx; } else this.turnSign = 0;
     const dirRate = Math.abs(wrapA(yaw - cur)) * 60;
     this.turnW = (this.turnW ?? 0) + (dirRate - (this.turnW ?? 0)) * (1 - Math.exp(-1 / 60 / 0.3));
@@ -500,7 +509,7 @@ export class NeuralAnimal {
         else if (L.on && c < 0.35) { L.on = false; L.off = sub(L.p, p); }
         if (L.on) {
           const dx = p[0] - L.p[0], dz = p[2] - L.p[2], d = Math.hypot(dx, dz), mate = this.locks[k ^ 1];
-          if (d > stepLag && yr > 0.5 && !mate.re && (mate.on || this.pawC[k ^ 1] > 0.5)) L.re = { u: 0, from: L.p.slice() };
+          if (d > stepLag && yr > (this.style.stepTurn ?? 0.5) && !mate.re && (mate.on || this.pawC[k ^ 1] > 0.5)) L.re = { u: 0, from: L.p.slice() };
           else { if (d > maxLag) { const f = 1 - maxLag / d; L.p[0] += dx * f; L.p[2] += dz * f; } L.p[1] = p[1]; }
         }
         else L.p = add(p, L.off);

@@ -34,6 +34,7 @@ pg.on('pageerror', (e) => console.error('pageerror', e.message));
 await pg.addInitScript(() => {
   let q = []; window.requestAnimationFrame = (cb) => { q.push(cb); return q.length; }; window.cancelAnimationFrame = () => {};
   if (new URLSearchParams(location.search).get('nofx')) window.MOVY_NO_FX = 1; // (body effects off, for comparisons)
+  if (new URLSearchParams(location.search).get('nodqs')) window.MOVY_NO_DQS = 1; // (linear blend skinning, for comparisons)
   window.__step = (t) => { const c = q; q = []; c.forEach((cb) => cb(t)); };
 });
 await pg.goto(`http://localhost:${server.address().port}/${page}?animal=${animal}${query}`);
