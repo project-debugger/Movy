@@ -39,11 +39,12 @@ server.listen(0, async () => {
       if (t < 21.5) return { move: [-1, 0], gait: 'walk' };
       if (t < 23) return { move: [-1, 0], gait: 'run' };
       if (t < 24.5) return { move: [0, 1], face: [-1, 0], gait: 'walk' };
+      if (t < 26.5) return { move: [0, 1], gait: 'crouch' };
       return c;
     };
     const dt = 1 / FPS, lines = [];
     let styled = false;
-    for (let i = 0; i * dt < (style ? 25 : 17); i++) {
+    for (let i = 0; i * dt < (style ? 27 : 17); i++) {
       if (style && !styled && i * dt >= 17) { h.setStyle(style); styled = true; }
       h.update(at(i * dt), Math.fround(dt));
       lines.push([i, h.mm.f, h.mm.mir, ...Array.from(h.Wi, (x) => x.toFixed(6))].join(' '));

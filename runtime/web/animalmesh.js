@@ -45,7 +45,7 @@ export const ANIMAL_MODELS = {
     },
   },
   wolf: {
-    name: 'Wolf', file: 'wolf.glb', hips: 0.72, muscleType: 'canid', style: { track: 0.55, tail: { hz: [5, 2], damping: 0.45 } },
+    name: 'Wolf', file: 'wolf.glb', hips: 0.72, muscleType: 'canid', style: { track: 0.55, soleStep: true, tail: { hz: [5, 2], damping: 0.45 } },
     credit: { title: 'Wolf', author: 'HiagoTadeu', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/9e7aceacef0f4486b605abdf1f62e4ac' },
     rig: {
       root: 'Root_01', pelvis: 'Spine_06_02', spine: ['Spine_05_03', 'Spine_04_04', 'Spine_03_05', 'Spine_02_06', 'Spine_01_07'],
@@ -85,7 +85,7 @@ export const ANIMAL_MODELS = {
     },
   },
   bear: {
-    name: 'Brown bear', file: 'bear.glb', hips: 0.95, muscleType: 'ursid', style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.7, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4, hindPlant: 1, track: 1.1 },
+    name: 'Brown bear', file: 'bear.glb', hips: 0.95, muscleType: 'ursid', style: { speed: 0.85, cadence: 0.92, legReach: 1.05, spineFlex: 0.7, scapula: 0.6, pawFlex: 40, muscle: 0.7, belly: 1.4, hindPlant: 1, track: 1.1, soleStep: true },
     credit: { title: 'Bear', author: 'Nyilonelycompany', license: 'CC BY 4.0', url: 'https://sketchfab.com/3d-models/ce0d5eb86cf5459bb6bd20244cb44b27' },
     rig: {
       root: 'spine.004_02', pelvis: 'spine.004_02', spine: ['spine.005_04', 'spine.006_05', 'spine.007_06', 'spine.008_07'],
@@ -455,13 +455,20 @@ export class AnimalModel {
           if (w > 0.6) { o.getVertexPosition(i, vtx).applyMatrix4(o.matrixWorld); cand.push([vtx.y, o, i]); if (vtx.y < lo) lo = vtx.y; } } });
       // the sole can sit above the tip joint (the fox's toe-end bones reach below its paws)
       l.sole = Number.isFinite(lo) ? Math.max(-0.15 * cfg.hips, Math.min(0.15 * cfg.hips, l.tip0.y - lo)) : 0;
-      // the lowest skin points of the paw in the reference pose, skinned each frame to measure the real sole height
-      cand.sort((a, b) => a[0] - b[0]);
-      l.soleV = cand.slice(0, 48).map(([, o, i]) => { const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+      // the skin points that can be the paw's lowest - in the reference pose and with the paw tipped toes-down or
+      // heel-down (lifting, the claws and toes go lowest: watching only the flat pose's pads, the wolf's and bear's
+      // toes went 3-5 cm through the floor) - skinned each frame to measure the real sole height
+      const fw = new T.Vector3().subVectors(this.front.L.tip0, this.hind.L.tip0).setY(0).normalize(), pick = new Set();
+      for (const deg of [-90, -60, -30, 0, 30, 60]) {
+        const c = Math.cos(deg * Math.PI / 180), s2 = Math.sin(deg * Math.PI / 180);
+        cand.map((e) => { e[1].getVertexPosition(e[2], vtx).applyMatrix4(e[1].matrixWorld); const dx = vtx.x - l.tip0.x, dy = vtx.y - l.tip0.y, dz = vtx.z - l.tip0.z, along = dx * fw.x + dz * fw.z;
+          return [dy * c + along * s2, e]; }).sort((a, b) => a[0] - b[0]).slice(0, 24).forEach(([, e]) => pick.add(e));
+      }
+      l.soleV = [...pick].map(([, o, i]) => { const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
         return { o, v: new T.Vector3().fromBufferAttribute(o.geometry.attributes.position, i), b: [0, 1, 2, 3].map((k) => si.getComponent(i, k)), w: [0, 1, 2, 3].map((k) => sw.getComponent(i, k)) }; });
       l.under = bones[bones.length - 1];
     }
-    this.netPlantY = [null, null, null, null]; this.soleCorr = [0, 0, 0, 0]; this.drop = 0; this.look = {}; this.skinM = new T.Matrix4();
+    this.netPlantY = [null, null, null, null]; this.soleCorr = [0, 0, 0, 0]; this.soleBase = [0, 0, 0, 0]; this.swingLift = [0, 0, 0, 0]; this.drop = 0; this.look = {}; this.skinM = new T.Matrix4();
   }
   // leg chain lengths (metres) from the shoulder / hip joint to the toe tip, averaged over both sides; the network's
   // legs are scaled uniformly to these, so its paws are within reach of the model's legs
@@ -572,7 +579,7 @@ export class AnimalModel {
       // the network plants its toe tip at its own height; shift so this model's sole touches the ground when planted
       if (w > 0.9) this.netPlantY[li] = this.netPlantY[li] === null ? tipT.y : this.netPlantY[li] + (tipT.y - this.netPlantY[li]) * Math.min(1, dt / 0.25);
       const plantY = this.netPlantY[li] ?? tipT.y;
-      tipT.y += l.sole - plantY + w * (plantY - tipT.y) + this.soleCorr[li]; // planted: sole on the ground; lifted: the network's lift
+      tipT.y += l.sole - plantY + w * (plantY - tipT.y) + this.soleCorr[li] + this.swingLift[li]; // planted: sole on the ground; lifted: the network's lift
       let target = tipT, Qpaw = null;
       // the toe starts each frame at its rest angle on the paw, as the paw's aim below assumes (left where the last
       // frame turned it, the fox's long hind toes put the planted toe tip 6-8 cm off its spot: the paws slid)
@@ -641,7 +648,16 @@ export class AnimalModel {
         }
         if (out.y < lo) lo = out.y;
       }
-      this.soleCorr[li] = Math.max(-0.15 * this.hips, Math.min(0.15 * this.hips, this.soleCorr[li] - lo * w * Math.min(1, dt / 0.08)));
+      // (style.soleStep - long-heeled hind paws: tracked only while the paw is flat down, and through the push-off and
+      // the swing eased back to the leg's settled mid-stance value: tracked through the push-off, when the heel rises,
+      // the wolf's and bear's next steps landed 5 cm deep)
+      const hb = this.hips * 0.15, sb = this.soleBase;
+      if (!this.cfg.style?.soleStep) this.soleCorr[li] = Math.max(-hb, Math.min(hb, this.soleCorr[li] - lo * w * Math.min(1, dt / 0.08)));
+      else if (w > 0.9) { this.soleCorr[li] = Math.max(-hb, Math.min(hb, this.soleCorr[li] - lo * w * Math.min(1, dt / 0.08))); sb[li] += (this.soleCorr[li] - sb[li]) * Math.min(1, dt / 0.5); }
+      else this.soleCorr[li] += (sb[li] - this.soleCorr[li]) * Math.min(1, dt / 0.15);
+      // a lifted paw whose lowest point dips under the floor (toes curled down on a short swing) is raised just enough
+      // (and clears it by at least 5% of the hip height mid-swing: the wolf's and bear's hind paws skimmed 1-1.5 cm over it)
+      const lt = (1 - w) * Math.max(0, 0.05 * this.hips - lo + this.swingLift[li]); this.swingLift[li] += (lt - this.swingLift[li]) * Math.min(1, dt / 0.1);
     }
   }
   // Tail follow-through: every tail bone's rotation (world, from rest) chases its animated target on an underdamped

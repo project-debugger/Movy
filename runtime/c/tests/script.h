@@ -17,6 +17,7 @@ static void script_at(double t, movy_input *in) {
   if (t < 21.5) { in->move[0] = -1; in->gait = MOVY_WALK; return; }
   if (t < 23) { in->move[0] = -1; in->gait = MOVY_RUN; return; }
   if (t < 24.5) { in->move[1] = 1; in->face[0] = -1; in->gait = MOVY_WALK; return; }
+  if (t < 26.5) { in->move[1] = 1; in->gait = MOVY_CROUCH; return; } /* crouch-walk, keeping the style's arms */
 }
-#define SCRIPT_END 25.0
+#define SCRIPT_END 27.0
 #define SCRIPT_STYLE_AT 17.0
